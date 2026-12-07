@@ -7,6 +7,8 @@ import androidx.compose.material.icons.outlined.AddAPhoto
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -14,18 +16,27 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.publabs.bigspender.ui.chat.chatGraph
+import com.publabs.bigspender.ui.importing.importGraph
+import com.publabs.bigspender.ui.inbox.inboxBadgeCount
+import com.publabs.bigspender.ui.inbox.inboxGraph
+import com.publabs.bigspender.ui.manage.manageGraph
 import com.publabs.bigspender.ui.nav.Routes
-import com.publabs.bigspender.ui.screens.MoreScreen
-import com.publabs.bigspender.ui.screens.PlaceholderScreen
-import com.publabs.bigspender.ui.screens.TransactionsScreen
+import com.publabs.bigspender.ui.overview.overviewGraph
+import com.publabs.bigspender.ui.settings.settingsGraph
+import com.publabs.bigspender.ui.transactions.transactionsGraph
 
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
 
@@ -37,12 +48,23 @@ private val TABS = listOf(
     Tab(Routes.MORE, "More", Icons.Outlined.MoreHoriz),
 )
 
-/** App scaffold: bottom navigation plus the NavHost. Each destination draws its own top bar. */
+/**
+ * App scaffold: bottom navigation plus the NavHost. Each destination draws its own top bar.
+ *
+ * Each feature area registers its own destinations through a `NavGraphBuilder.xxxGraph(nav)`
+ * extension living in its package (ui/overview, ui/transactions, ui/manage, ui/importing, ui/inbox,
+ * ui/chat, ui/settings); this file only lists them. The Inbox tab's badge comes from
+ * `ui/inbox/InboxNav.kt: inboxBadgeCount(container)`.
+ */
 @Composable
 fun BigSpenderRoot() {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
+
+    val container = LocalContext.current.appContainer
+    val inboxFlow = remember(container) { inboxBadgeCount(container) }
+    val inboxCount by inboxFlow.collectAsStateWithLifecycle(initialValue = 0)
 
     Scaffold(
         bottomBar = {
@@ -52,6 +74,7 @@ fun BigSpenderRoot() {
                     val selected = currentDestination?.hierarchy?.any { dest ->
                         dest.route == tab.route || dest.route?.startsWith(tab.route + "/") == true
                     } == true
+                    val badge = if (tab.route == Routes.INBOX) inboxCount else 0
                     NavigationBarItem(
                         selected = selected,
                         onClick = {
@@ -61,8 +84,17 @@ fun BigSpenderRoot() {
                                 restoreState = true
                             }
                         },
-                        icon = { Icon(tab.icon, contentDescription = null) },
-                        label = { Text(tab.label) },
+                        icon = {
+                            if (badge > 0) {
+                                BadgedBox(
+                                    badge = { Badge { Text(if (badge > 99) "99+" else badge.toString()) } },
+                                    modifier = Modifier.semantics { contentDescription = "$badge waiting" },
+                                ) { Icon(tab.icon, contentDescription = null) }
+                            } else {
+                                Icon(tab.icon, contentDescription = null)
+                            }
+                        },
+                        label = { Text(tab.label, maxLines = 1) },
                     )
                 }
             }
@@ -73,18 +105,13 @@ fun BigSpenderRoot() {
             startDestination = Routes.OVERVIEW,
             modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding()),
         ) {
-            composable(Routes.OVERVIEW) { PlaceholderScreen("Overview") }
-            composable(Routes.TRANSACTIONS) { TransactionsScreen() }
-            composable(Routes.IMPORT) { PlaceholderScreen("Import") }
-            composable(Routes.INBOX) { PlaceholderScreen("Inbox") }
-            composable(Routes.MORE) { MoreScreen(onNavigate = { navController.navigate(it) }) }
-
-            val back: () -> Unit = { navController.popBackStack() }
-            composable(Routes.CATEGORIES) { PlaceholderScreen("Categories & budgets", onBack = back) }
-            composable(Routes.RULES) { PlaceholderScreen("Rules", onBack = back) }
-            composable(Routes.ACCOUNTS) { PlaceholderScreen("Accounts", onBack = back) }
-            composable(Routes.CHAT) { PlaceholderScreen("Chat", onBack = back) }
-            composable(Routes.SETTINGS) { PlaceholderScreen("Settings", onBack = back) }
+            overviewGraph(navController)
+            transactionsGraph(navController)
+            importGraph(navController)
+            inboxGraph(navController)
+            manageGraph(navController)
+            chatGraph(navController)
+            settingsGraph(navController)
         }
     }
 }
