@@ -1,0 +1,52 @@
+# Big Spender
+
+Private household spending tracker for two people (Ryan and Julie), Android only, sideloaded (not published).
+Primary purpose: see how expenses and income change over time by category/subcategory. Budget comparison is secondary.
+The thing that killed previous attempts was data entry, so every design choice favours low-effort capture.
+
+## Stack
+
+- Kotlin, Jetpack Compose (Material 3), single Gradle module `app`, package `com.publabs.bigspender`.
+- Room is the local source of truth (the app must be fully usable offline and with no Firebase configured).
+- Firebase Auth (Google sign-in) + Cloud Firestore for sync between the two phones.
+  Firebase is initialised manually from `local.properties` / BuildConfig values (no google-services plugin),
+  so the project builds and runs local-only when no Firebase project is configured.
+- Claude API over plain HTTPS (OkHttp + kotlinx.serialization). The API key is entered in Settings,
+  stored in the household's settings so both phones get it, never committed.
+- Manual dependency injection through an `AppContainer` (no Hilt). KSP for Room.
+- Money is `Long` cents (CAD). Dates are `java.time.LocalDate`. Expense amounts are positive cents with a
+  `direction` (EXPENSE / INCOME) rather than signed values.
+
+## Build (this Windows PC)
+
+- JDK 17: `C:\Users\jam82\AppData\Local\Programs\Eclipse Adoptium\jdk-17.0.20.1+1` (set `JAVA_HOME`; the `java` on PATH is Java 8, do not touch it).
+- Android SDK: `C:\Users\jam82\Android\Sdk` (platforms 35, 36; build-tools 35.0.1, 36.1.0). `local.properties` sets `sdk.dir` (git-ignored).
+- Run from Git Bash in the repo: `./gradlew :app:assembleDebug`, `./gradlew :app:testDebugUnitTest`.
+- The machine is small (4 cores, 14 GB). One Gradle build at a time; keep `org.gradle.jvmargs` at or under 2g.
+
+## Package layout (`app/src/main/java/com/publabs/bigspender/`)
+
+| Package | Owns |
+|---|---|
+| `data/` | Room entities, DAOs, database, repositories, seed data |
+| `domain/` | Pure Kotlin logic, no Android imports: categorisation engine, dedupe, reconciliation detectors, exclusion rules, report aggregation. Unit-tested on the JVM |
+| `ingest/` | Transaction sources: screenshot/PDF via Claude, bank notification listener, manual entry; the import staging/review pipeline. `TransactionSource` is the plug-in point (open banking would be a future source) |
+| `ai/` | Claude client and features: categorisation, document extraction, receipt splitting, ask-your-data chat, reconciliation hints |
+| `sync/` | Firebase auth, household membership, Firestore sync engine, per-field merge, secret-gift private collection, `firestore.rules` |
+| `ui/` | Compose screens, navigation, theme, view models |
+
+## Core concepts
+
+- **Accounts**: CIBC Visa (Ryan), BMO Mastercard (Julie), TD chequing (shared), Scotiabank chequing (shared). User-editable.
+- **Categories**: two-level (category > subcategory), kind EXPENSE or INCOME, optional monthly budget per subcategory. Seeded from `docs/sheet-seed/`.
+- **Categorisation order**: (1) manual choice on the transaction, (2) learned merchant index (normalised merchant -> subcategory, written whenever a user categorises by hand), (3) keyword/regex rules (seeded from the sheet's autofill keywords), (4) Claude, whose answers are cached in the merchant index marked as AI so they can be reviewed.
+- **Imports are staged**: every source produces a batch of candidate transactions that the user reviews before commit. Dedupe runs against existing rows (same account, amount, date within a few days, similar description). A notification-captured transaction is provisional and gets merged with the statement row when that arrives.
+- **Exclusions**: a transaction can be excluded from totals (shared, for decluttering) by hand or by an exclusion rule (pattern on description, e.g. monthly account fees).
+- **Secret gifts**: a transaction marked secret is invisible on the partner's phone and absent from their totals until the owner reveals it or a reveal date passes. Enforced by storing it in a per-user private Firestore collection, not just by UI filtering.
+- **Reconciliation**: detectors propose links (internal transfer between own accounts, credit-card payment from chequing to card, reimbursement such as a Manulife deposit against an earlier health expense). High-confidence links are applied automatically and logged; lower-confidence ones become suggestions the user confirms or rejects. Every applied link can be undone from the log. Linked transfer/payment legs are left out of spending and income totals; a reimbursement nets against the expense it repays.
+- **Sync conflicts**: every synced row carries a per-field hybrid-logical-clock map. Merging takes the newest value per field, so edits to different fields of the same row on two phones both survive. Deletes are tombstones.
+
+## Conventions
+
+- No personal financial data in the repo beyond the category/budget seed. Tests use made-up transactions.
+- Keep secrets (`local.properties`, API keys, keystores) out of git.
