@@ -10,6 +10,11 @@ import com.publabs.bigspender.data.model.Direction
 import com.publabs.bigspender.data.model.LinkStatus
 import com.publabs.bigspender.data.model.LinkType
 import com.publabs.bigspender.data.model.ReportRow
+import com.publabs.bigspender.domain.report.DateRange
+import com.publabs.bigspender.domain.report.EntryKind
+import com.publabs.bigspender.domain.report.ReportCatalog
+import com.publabs.bigspender.domain.report.ReportEngine
+import com.publabs.bigspender.domain.report.SubcategoryInfo
 import java.time.LocalDate
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
@@ -69,9 +74,22 @@ class SpendingChatTest {
     )
 
     private val data = object : SpendingData {
-        val query = ReportRowSpendingQuery { from, to -> rows.filter { !it.date.isBefore(from) && !it.date.isAfter(to) } }
+        val catalog = ReportCatalog(
+            listOf(
+                SubcategoryInfo("grocery", "Grocery", "food", "Food", CategoryKind.EXPENSE, 30_000),
+                SubcategoryInfo("restaurant", "Restaurant", "food", "Food", CategoryKind.EXPENSE, 5_000),
+                SubcategoryInfo("dental", "Dental", "health", "Health", CategoryKind.EXPENSE, null),
+                SubcategoryInfo("pay", "Paycheque", "income", "Income", CategoryKind.INCOME, null),
+            ),
+        )
         var searches = ArrayList<String?>()
-        override suspend fun facts(from: LocalDate, to: LocalDate) = query.facts(from, to)
+
+        // What ReportService.load does, over the fixture rows instead of Room.
+        override suspend fun report(range: DateRange) = ReportEngine.build(
+            rows.filter { it.date in DateRange(range.from.minusDays(ReportEngine.LINK_LOOKAROUND_DAYS), range.to.plusDays(ReportEngine.LINK_LOOKAROUND_DAYS)) },
+            range,
+            catalog = catalog,
+        )
         override suspend fun categories() = listOf(
             CategoryInfo("grocery", "Grocery", "food", "Food", CategoryKind.EXPENSE, 30_000),
             CategoryInfo("restaurant", "Restaurant", "food", "Food", CategoryKind.EXPENSE, 5_000),
@@ -95,35 +113,42 @@ class SpendingChatTest {
     // ---- aggregation rules -------------------------------------------------------------------
 
     @Test
-    fun `facts follow the report rules`() = runBlocking {
-        val march = data.facts(LocalDate.parse("2026-03-01"), LocalDate.parse("2026-03-31"))
-        val spent = march.filter { it.direction == Direction.EXPENSE }
+    fun `the tools read the report engine's entries`() = runBlocking {
+        val march = data.report(DateRange(LocalDate.parse("2026-03-01"), LocalDate.parse("2026-03-31")))
+        val spent = march.entries.filter { it.kind == EntryKind.EXPENSE }
         // Excluded, card-payment and transfer rows are gone.
         assertTrue(spent.none { it.transactionId in setOf("x1", "c1", "i1") })
         // 80 + 45 + 20 (provisional counts) + 15 + split dinner net of the friend's 50 (30 + 20).
         assertEquals(8_000L + 4_500 + 2_000 + 1_500 + 3_000 + 2_000, spent.sumOf { it.amountCents })
         assertEquals(listOf(3_000L, 2_000L), spent.filter { it.transactionId == "s1" }.map { it.amountCents })
         // Income: only the paycheque. Reimbursements and the card/transfer legs are not income.
-        assertEquals(listOf("pay"), march.filter { it.direction == Direction.INCOME }.map { it.transactionId })
+        assertEquals(listOf("pay"), march.entries.filter { it.kind == EntryKind.INCOME }.map { it.transactionId })
 
         // The dental bill is netted in its own month even though the repayment came in March.
-        val february = data.facts(LocalDate.parse("2026-02-01"), LocalDate.parse("2026-02-28"))
-        assertEquals(4_800L, february.single { it.transactionId == "d1" }.amountCents)
+        val february = data.report(DateRange(LocalDate.parse("2026-02-01"), LocalDate.parse("2026-02-28")))
+        assertEquals(4_800L, february.entries.single { it.transactionId == "d1" }.amountCents)
+
+        // The tool's figures are the report's figures.
+        val summary = toolJson("spending_summary", """{"from":"2026-03-01","to":"2026-03-31","group_by":"category"}""")
+        assertEquals(Money.format(march.summary().expenseCents), summary.str("total"))
+        assertEquals(Money.format(march.totalsByCategory().first().amountCents), summary.objects("groups").first().str("amount"))
+        // Five transactions, although the split dinner is two amounts.
+        assertEquals(5L, summary.long("transactions"))
+        assertEquals(4L, summary.group("Food").long("transactions"))
     }
 
     @Test
-    fun `reimbursement edge cases`() {
-        val link = "L" to LinkType.REIMBURSEMENT
-        // Repaid in full: nothing left on either side.
-        assertTrue(ReportRowSpendingQuery.net(listOf(row("a", "2026-01-01", 500, link = link), row("b", "2026-01-02", 500, direction = Direction.INCOME, link = link))).isEmpty())
-        // Repaid more than it cost: the excess is income.
-        val over = ReportRowSpendingQuery.net(listOf(row("a", "2026-01-01", 500, link = link), row("b", "2026-01-02", 700, direction = Direction.INCOME, link = link)))
-        assertEquals(listOf(Direction.INCOME to 200L), over.map { it.direction to it.amountCents })
-        // The expense leg is not in the loaded window: the deposit counts as income.
-        val orphan = ReportRowSpendingQuery.net(listOf(row("b", "2026-01-02", 700, direction = Direction.INCOME, link = link)))
-        assertEquals(700L, orphan.single().amountCents)
-        // Two identical split rows stay two facts.
-        assertEquals(2, ReportRowSpendingQuery.net(listOf(row("a", "2026-01-01", 500, splitId = "x"), row("a", "2026-01-01", 500, splitId = "x"))).size)
+    fun `a refund filed under an expense category lowers that category instead of being income`() = runBlocking {
+        val extra = rows + row("ref", "2026-03-18", 3_000, sub = "grocery", direction = Direction.INCOME)
+        val withRefund = object : SpendingData by data {
+            override suspend fun report(range: DateRange) = ReportEngine.build(extra, range, catalog = data.catalog)
+        }
+        val box = SpendingToolbox(withRefund, today)
+        val spending = json(box.run("spending_summary", json("""{"from":"2026-03-01","to":"2026-03-31","group_by":"subcategory"}""")).content)
+        assertEquals("$70.00", spending.group("Food > Grocery").str("amount"))
+        assertEquals("$180.00", spending.str("total"))
+        val income = json(box.run("spending_summary", json("""{"from":"2026-03-01","to":"2026-03-31","group_by":"category","direction":"income"}""")).content)
+        assertEquals("$2,500.00", income.str("total"))
     }
 
     // ---- tools -------------------------------------------------------------------------------

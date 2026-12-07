@@ -125,8 +125,11 @@ class ReportCatalog(subcategories: Collection<SubcategoryInfo>) {
  *     EXPENSE legs (spread over them, and over their splits, in proportion to their amounts) and is
  *     not income. The reduction is booked on the expense's own date and category, so a claim paid
  *     in March for a February dentist visit lowers February's dental spending. Money repaid beyond
- *     the expenses' total is income on the inflow's date. An inflow whose expense leg is not among
- *     the rows (excluded, or outside the loaded dates) is dropped rather than shown as income.
+ *     the expenses' total is income on the inflow's date. An inflow whose expense leg was left out
+ *     by rule 1 (the household excluded the expense) is dropped with it rather than shown as income.
+ *     An inflow whose expense leg is not among the rows at all (further away than the loaded
+ *     dates, deleted, or never synced to this phone) counts as income on its own date: the expense
+ *     was counted in full in its own month, so dropping the repayment would lose the money.
  *  4. Everything else counts once. A row filed under an EXPENSE category is spending and one under
  *     an INCOME category is income, whatever its direction: money flowing the other way (an
  *     unlinked refund under "Clothing") is a negative amount in that bucket. Uncategorised rows
@@ -155,9 +158,15 @@ object ReportEngine {
     ): List<ReportEntry> {
         val out = ArrayList<ReportEntry>()
         val reimbursements = LinkedHashMap<String, MutableList<ReportRow>>()
+        // Reimbursement groups with an expense leg that rule 1 left out.
+        val hiddenExpenseGroups = HashSet<String>()
         for (row in rows) {
-            if (row.excluded && !options.includeExcluded) continue
-            if (row.provisional && !options.includeProvisional) continue
+            if ((row.excluded && !options.includeExcluded) || (row.provisional && !options.includeProvisional)) {
+                if (row.linkType == LinkType.REIMBURSEMENT && row.direction == Direction.EXPENSE) {
+                    row.linkGroupId?.let(hiddenExpenseGroups::add)
+                }
+                continue
+            }
             when (row.linkType) {
                 LinkType.INTERNAL_TRANSFER, LinkType.CARD_PAYMENT -> continue
                 LinkType.REIMBURSEMENT -> {
@@ -168,16 +177,21 @@ object ReportEngine {
                 null -> entry(row, row.amountCents, catalog)?.let(out::add)
             }
         }
-        for (group in reimbursements.values) net(group, catalog, out)
+        for ((id, group) in reimbursements) net(group, expenseHidden = id in hiddenExpenseGroups, catalog, out)
         return out
             .filter { it.date in range && (options.accountIds == null || it.accountId in options.accountIds) }
             .sortedWith(compareBy<ReportEntry> { it.date }.thenBy { it.transactionId })
     }
 
-    private fun net(group: List<ReportRow>, catalog: ReportCatalog, out: MutableList<ReportEntry>) {
+    private fun net(group: List<ReportRow>, expenseHidden: Boolean, catalog: ReportCatalog, out: MutableList<ReportEntry>) {
         val expenses = group.filter { it.direction == Direction.EXPENSE }
         val inflows = group.filter { it.direction == Direction.INCOME }
-        if (expenses.isEmpty()) return // repayment of something not in view: not income
+        if (expenses.isEmpty()) {
+            // Repayment of an excluded expense: out with it. Repayment of an expense that is not
+            // among the rows: nothing to net against, so it is money in.
+            if (!expenseHidden) inflows.forEach { entry(it, it.amountCents, catalog)?.let(out::add) }
+            return
+        }
         val repaid = inflows.sumOf { it.amountCents }
         val spent = expenses.sumOf { it.amountCents }
         val reductions = spread(minOf(repaid, spent), expenses.map { it.amountCents })
@@ -232,7 +246,15 @@ data class Summary(val incomeCents: Long, val expenseCents: Long) {
 }
 
 /** A total for one category / subcategory / merchant / account. [key] is null for "uncategorised". */
-data class GroupTotal(val key: String?, val label: String, val amountCents: Long, val count: Int)
+data class GroupTotal(
+    val key: String?,
+    val label: String,
+    val amountCents: Long,
+    /** Counted amounts in the group; a split transaction contributes one per split. */
+    val count: Int,
+    /** Distinct transactions behind [count]. */
+    val transactionCount: Int = count,
+)
 
 data class MonthTotal(val month: YearMonth, val amountCents: Long)
 
@@ -313,7 +335,10 @@ class ReportData(
         val relevant = entries.filter { it.kind == kind }
         val groups = relevant.groupBy { keyOf(it, by) }
         return groups.map { (key, members) ->
-            GroupTotal(key, labelOf(key, by, members), members.sumOf { it.amountCents }, members.size)
+            GroupTotal(
+                key, labelOf(key, by, members), members.sumOf { it.amountCents }, members.size,
+                members.distinctBy { it.transactionId }.size,
+            )
         }.sortedWith(compareByDescending<GroupTotal> { it.amountCents }.thenBy { it.label })
     }
 

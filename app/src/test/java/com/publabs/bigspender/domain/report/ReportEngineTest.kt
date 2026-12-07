@@ -130,6 +130,35 @@ class ReportEngineTest {
     }
 
     @Test
+    fun `a repayment whose expense is not among the rows is income, but not when the expense was excluded`() {
+        val claim = income(16_000, "2026-03-03", sub = null, link = "claim", linkType = LinkType.REIMBURSEMENT)
+        // The expense is further back than the rows that were loaded (or was deleted): the money
+        // came in and nothing was netted against it anywhere, so it counts as income.
+        assertEquals(Summary(incomeCents = 16_000, expenseCents = 0), build(listOf(claim)).summary())
+
+        // The household excluded the expense: its repayment stays out as well.
+        val excludedBill = row(20_000, "2026-02-10", "dental", excluded = true, link = "claim", linkType = LinkType.REIMBURSEMENT)
+        assertEquals(Summary(0, 0), build(listOf(excludedBill, claim)).summary())
+        // ... and with excluded rows switched on they net as usual.
+        val all = build(listOf(excludedBill, claim), q1, ReportOptions(includeExcluded = true))
+        assertEquals(Summary(incomeCents = 0, expenseCents = 4_000), all.summary())
+    }
+
+    @Test
+    fun `group totals count distinct transactions as well as amounts`() {
+        val data = build(
+            listOf(
+                row(6_000, "2026-03-05", "grocery", id = "mixed", split = "s1", total = 10_000),
+                row(4_000, "2026-03-05", "restaurant", id = "mixed", split = "s2", total = 10_000),
+                row(1_000, "2026-03-06", "grocery"),
+            ),
+        )
+        val food = data.totalsByCategory().single()
+        assertEquals(3, food.count)
+        assertEquals(2, food.transactionCount)
+    }
+
+    @Test
     fun `a reimbursement of a split expense is spread over the splits`() {
         // A 300 clinic bill split 200 dental + 100 vision, reimbursed 150.
         val data = build(

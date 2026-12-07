@@ -2,6 +2,12 @@ package com.publabs.bigspender.ai
 
 import com.publabs.bigspender.data.model.CategoryKind
 import com.publabs.bigspender.data.model.Direction
+import com.publabs.bigspender.domain.report.DateRange
+import com.publabs.bigspender.domain.report.EntryKind
+import com.publabs.bigspender.domain.report.GroupBy
+import com.publabs.bigspender.domain.report.PeriodComparison
+import com.publabs.bigspender.domain.report.ReportData
+import com.publabs.bigspender.domain.report.ReportEntry
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.temporal.ChronoUnit
@@ -41,8 +47,20 @@ internal data class TransactionHit(
     val provisional: Boolean = false,
 )
 
-/** Everything the chat tools read. Implemented over the repositories; faked in tests. */
-internal interface SpendingData : SpendingQuery {
+/**
+ * Everything the chat tools read. Implemented over the repositories; faked in tests.
+ *
+ * Totals come from `domain/report` ([ReportData], built by `ReportEngine` / `ReportService`), the
+ * same aggregation the Overview and Budget screens show, so a chat answer cannot disagree with them.
+ */
+internal interface SpendingData {
+    /** What counts in [range], after exclusions and reconciliation (`ReportService.load`). */
+    suspend fun report(range: DateRange): ReportData
+
+    /** Two periods side by side (`ReportService.compare`). */
+    suspend fun compare(current: DateRange, previous: DateRange): PeriodComparison =
+        PeriodComparison(report(current), report(previous))
+
     suspend fun categories(): List<CategoryInfo>
     suspend fun accounts(): List<AccountInfo>
     suspend fun search(text: String?, from: LocalDate?, to: LocalDate?, limit: Int): List<TransactionHit>
@@ -118,14 +136,15 @@ internal class SpendingToolbox(private val data: SpendingData, private val today
 
     private suspend fun spendingSummary(input: JsonObject): JsonObject {
         val (from, to) = range(input, "from", "to")
-        val direction = direction(input)
+        val kind = kind(input)
         val groupBy = input.str("group_by")?.lowercase() ?: "category"
         val filter = filter(input.obj("filters"))
-        val facts = data.facts(from, to).filter { it.direction == direction && filter.matches(it) }
-        val groups = group(facts, groupBy, from, to)
+        val report = data.report(DateRange(from, to)).filtered(filter::matches)
+        val groups = group(report, groupBy, kind)
         val shown = top(groups, input.long("top_n")?.toInt(), keepAll = groupBy == "month")
-        val total = facts.sumOf { it.amountCents }
-        val noun = if (direction == Direction.INCOME) "Income" else "Spending"
+        val total = report.total(kind)
+        val counted = report.entries.filter { it.kind == kind }
+        val noun = if (kind == EntryKind.INCOME) "Income" else "Spending"
         val title = "$noun by $groupBy, $from to $to" + filter.describe()
         val id = remember(
             Chartable(title, if (groupBy == "month") ChartType.LINE else ChartType.BAR, listOf(ChartSeries(noun, shown.map { ChartPoint(it.label, it.cents) }))),
@@ -134,11 +153,11 @@ internal class SpendingToolbox(private val data: SpendingData, private val today
             put("result_id", id)
             put("from", from.toString())
             put("to", to.toString())
-            put("direction", direction.name.lowercase())
+            put("direction", kind.name.lowercase())
             put("group_by", groupBy)
             filter.describe().takeIf { it.isNotEmpty() }?.let { put("filters", it.trim().removePrefix("(").removeSuffix(")")) }
             put("total", Money.format(total))
-            put("transactions", facts.map { it.transactionId }.distinct().size)
+            put("transactions", counted.distinctBy { it.transactionId }.size)
             putJsonArray("groups") {
                 shown.forEach { g ->
                     add(
@@ -151,29 +170,31 @@ internal class SpendingToolbox(private val data: SpendingData, private val today
                     )
                 }
             }
-            if (facts.isEmpty()) put("note", "Nothing matched in this period.")
+            if (counted.isEmpty()) put("note", "Nothing matched in this period.")
         }
     }
 
     private suspend fun comparePeriods(input: JsonObject): JsonObject {
         val (aFrom, aTo) = range(input, "a_from", "a_to")
         val (bFrom, bTo) = range(input, "b_from", "b_to")
-        val direction = direction(input)
+        val kind = kind(input)
         val groupBy = input.str("group_by")?.lowercase() ?: "category"
         if (groupBy == "month") throw BadInput("compare_periods cannot group by month; use category, subcategory, merchant or account.")
         val filter = filter(input.obj("filters"))
-        val a = data.facts(aFrom, aTo).filter { it.direction == direction && filter.matches(it) }
-        val b = data.facts(bFrom, bTo).filter { it.direction == direction && filter.matches(it) }
-        val groupsA = group(a, groupBy, aFrom, aTo).associateBy { it.label }
-        val groupsB = group(b, groupBy, bFrom, bTo).associateBy { it.label }
+        // Period B is the one being asked about; A is what it is compared with.
+        val periods = data.compare(current = DateRange(bFrom, bTo), previous = DateRange(aFrom, aTo))
+        val a = periods.previous.filtered(filter::matches)
+        val b = periods.current.filtered(filter::matches)
+        val groupsA = group(a, groupBy, kind).associateBy { it.label }
+        val groupsB = group(b, groupBy, kind).associateBy { it.label }
         val labels = (groupsA.keys + groupsB.keys)
             .sortedWith(compareByDescending<String> { maxOf(groupsA[it]?.cents ?: 0, groupsB[it]?.cents ?: 0) }.thenBy { it })
             .take((input.long("top_n")?.toInt() ?: DEFAULT_TOP).coerceIn(1, MAX_TOP))
-        val totalA = a.sumOf { it.amountCents }
-        val totalB = b.sumOf { it.amountCents }
+        val totalA = a.total(kind)
+        val totalB = b.total(kind)
         val nameA = "$aFrom to $aTo"
         val nameB = "$bFrom to $bTo"
-        val noun = if (direction == Direction.INCOME) "Income" else "Spending"
+        val noun = if (kind == EntryKind.INCOME) "Income" else "Spending"
         val id = remember(
             Chartable(
                 "$noun by $groupBy" + filter.describe(),
@@ -186,7 +207,7 @@ internal class SpendingToolbox(private val data: SpendingData, private val today
         )
         return buildJsonObject {
             put("result_id", id)
-            put("direction", direction.name.lowercase())
+            put("direction", kind.name.lowercase())
             put("group_by", groupBy)
             put("period_a", nameA)
             put("period_b", nameB)
@@ -261,15 +282,14 @@ internal class SpendingToolbox(private val data: SpendingData, private val today
             ?: throw BadInput("'month' must look like 2026-03.")
         val from = month.atDay(1)
         val to = month.atEndOfMonth()
-        val spent = data.facts(from, to).filter { it.direction == Direction.EXPENSE }.groupBy { it.subcategoryId }
-            .mapValues { (_, facts) -> facts.sumOf { it.amountCents } }
-        val budgeted = categories().filter { it.kind == CategoryKind.EXPENSE && (it.monthlyBudgetCents ?: 0) > 0 }
-        val rows = budgeted.map { Triple("${it.categoryName} > ${it.subcategoryName}", it.monthlyBudgetCents!!, spent[it.subcategoryId] ?: 0L) }
+        val report = data.report(DateRange(from, to))
+        val rows = report.budgetVsActualTotals().filter { (it.budgetCents ?: 0) > 0 }
+            .map { Triple("${it.categoryName} > ${it.subcategoryName}", it.budgetCents!!, it.actualCents) }
             .sortedWith(compareByDescending<Triple<String, Long, Long>> { it.third - it.second }.thenBy { it.first })
         val totalBudget = rows.sumOf { it.second }
         val totalSpent = rows.sumOf { it.third }
-        val budgetedIds = budgeted.map { it.subcategoryId }.toSet()
-        val unbudgeted = spent.filterKeys { it !in budgetedIds }.values.sum()
+        // Everything else that counts as spending: subcategories without a budget and uncategorised rows.
+        val unbudgeted = report.summary().expenseCents - totalSpent
         val id = remember(
             Chartable(
                 "Budget and spending, $month",
@@ -329,33 +349,43 @@ internal class SpendingToolbox(private val data: SpendingData, private val today
 
     private class Group(val label: String, val cents: Long, val count: Int)
 
-    private suspend fun group(facts: List<SpendFact>, groupBy: String, from: LocalDate, to: LocalDate): List<Group> {
-        val categories = categories()
-        val categoryNames = categories.associate { it.categoryId to it.categoryName }
-        val subcategoryNames = categories.associate { it.subcategoryId to "${it.categoryName} > ${it.subcategoryName}" }
-        val accountNames = accounts().associate { it.id to it.name }
-        val merchantNames = HashMap<String, String>()
-        val key: (SpendFact) -> String = when (groupBy) {
-            "category" -> { f -> f.categoryId?.let(categoryNames::get) ?: UNCATEGORISED }
-            "subcategory" -> { f -> f.subcategoryId?.let(subcategoryNames::get) ?: UNCATEGORISED }
-            "month" -> { f -> YearMonth.from(f.date).toString() }
-            "account" -> { f -> accountNames[f.accountId] ?: "Unknown account" }
-            "merchant" -> { f -> merchantNames.getOrPut(f.merchant.trim().lowercase()) { f.merchant.trim().ifEmpty { "Unknown merchant" } } }
+    private fun ReportData.total(kind: EntryKind): Long =
+        summary().let { if (kind == EntryKind.INCOME) it.incomeCents else it.expenseCents }
+
+    /**
+     * The report's own totals ([ReportData.totalsBy] / [ReportData.totalsByMonth]) under the labels
+     * the model sees. Nothing is added up here except groups that end up with the same label.
+     */
+    private suspend fun group(report: ReportData, groupBy: String, kind: EntryKind): List<Group> {
+        val by = when (groupBy) {
+            "category" -> GroupBy.CATEGORY
+            "subcategory" -> GroupBy.SUBCATEGORY
+            "merchant" -> GroupBy.MERCHANT
+            "account" -> GroupBy.ACCOUNT
+            "month" -> {
+                // Every month of the range in order, including empty ones, so a trend line has no gaps.
+                val counts = report.entries.filter { it.kind == kind }.groupBy { it.month }
+                    .mapValues { (_, members) -> members.distinctBy { it.transactionId }.size }
+                return report.totalsByMonth(kind).map { Group(it.month.toString(), it.amountCents, counts[it.month] ?: 0) }
+            }
             else -> throw BadInput("'group_by' must be one of category, subcategory, month, merchant, account.")
         }
-        val grouped = facts.groupBy(key).map { (label, members) ->
-            Group(label, members.sumOf { it.amountCents }, members.map { it.transactionId }.distinct().size)
+        val accountNames = if (by == GroupBy.ACCOUNT) accounts().associate { it.id to it.name } else emptyMap()
+        val labelled = report.totalsBy(by, kind).map { total ->
+            val label = when (by) {
+                GroupBy.CATEGORY -> if (total.key == null) UNCATEGORISED else total.label
+                GroupBy.SUBCATEGORY -> when (val sub = report.catalog.subcategories[total.key]) {
+                    null -> if (total.key == null) UNCATEGORISED else total.label
+                    else -> "${sub.categoryName} > ${sub.name}"
+                }
+                GroupBy.MERCHANT -> total.label
+                GroupBy.ACCOUNT -> accountNames[total.key] ?: "Unknown account"
+            }
+            Group(label, total.amountCents, total.transactionCount)
         }
-        if (groupBy != "month") return grouped.sortedWith(compareByDescending<Group> { it.cents }.thenBy { it.label })
-        // Every month of the range in order, including empty ones, so a trend line has no gaps.
-        val byLabel = grouped.associateBy { it.label }
-        val months = ArrayList<Group>()
-        var month = YearMonth.from(from)
-        while (!month.isAfter(YearMonth.from(to))) {
-            months += byLabel[month.toString()] ?: Group(month.toString(), 0, 0)
-            month = month.plusMonths(1)
-        }
-        return months
+        return labelled.groupBy { it.label }
+            .map { (label, same) -> if (same.size == 1) same.single() else Group(label, same.sumOf { it.cents }, same.sumOf { it.count }) }
+            .sortedWith(compareByDescending<Group> { it.cents }.thenBy { it.label })
     }
 
     private fun top(groups: List<Group>, requested: Int?, keepAll: Boolean): List<Group> {
@@ -373,7 +403,7 @@ internal class SpendingToolbox(private val data: SpendingData, private val today
         val uncategorisedOnly: Boolean,
         val labels: List<String>,
     ) {
-        fun matches(f: SpendFact): Boolean =
+        fun matches(f: ReportEntry): Boolean =
             (categoryIds == null || f.categoryId in categoryIds) &&
                 (subcategoryIds == null || f.subcategoryId in subcategoryIds) &&
                 (accountIds == null || f.accountId in accountIds) &&
@@ -419,9 +449,9 @@ internal class SpendingToolbox(private val data: SpendingData, private val today
         return Filter(categoryIds, subcategoryIds, accountIds, merchant, uncategorised, labels)
     }
 
-    private fun direction(input: JsonObject): Direction = when (input.str("direction")?.lowercase()) {
-        null, "expense" -> Direction.EXPENSE
-        "income" -> Direction.INCOME
+    private fun kind(input: JsonObject): EntryKind = when (input.str("direction")?.lowercase()) {
+        null, "expense" -> EntryKind.EXPENSE
+        "income" -> EntryKind.INCOME
         else -> throw BadInput("'direction' must be expense or income.")
     }
 

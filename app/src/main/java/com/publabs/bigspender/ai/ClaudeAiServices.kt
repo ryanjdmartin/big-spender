@@ -4,6 +4,9 @@ import android.content.Context
 import com.publabs.bigspender.AppContainer
 import com.publabs.bigspender.data.model.MappingSource
 import com.publabs.bigspender.data.model.TransactionFilter
+import com.publabs.bigspender.domain.report.DateRange
+import com.publabs.bigspender.domain.report.PeriodComparison
+import com.publabs.bigspender.domain.report.ReportData
 import java.time.LocalDate
 import okhttp3.Call
 import okhttp3.OkHttpClient
@@ -61,11 +64,12 @@ object ClaudeAiServices {
             .map { MerchantExample(it.normalizedMerchant, it.subcategoryId) }
 }
 
-/** [SpendingData] over the app's repositories. */
+/** [SpendingData] over the app's repositories; every total comes from `container.reports`. */
 internal class RepositorySpendingData(private val container: AppContainer) : SpendingData {
-    private val query = ReportRowSpendingQuery { from, to -> container.transactions.reportRows(from, to) }
+    override suspend fun report(range: DateRange): ReportData = container.reports.load(range)
 
-    override suspend fun facts(from: LocalDate, to: LocalDate): List<SpendFact> = query.facts(from, to)
+    override suspend fun compare(current: DateRange, previous: DateRange): PeriodComparison =
+        container.reports.compare(current, previous)
 
     override suspend fun categories(): List<CategoryInfo> = container.categories.getTree().flatMap { node ->
         node.subcategories.map { sub ->
