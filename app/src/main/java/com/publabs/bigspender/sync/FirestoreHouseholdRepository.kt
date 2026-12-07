@@ -27,7 +27,6 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.tasks.await
@@ -46,6 +45,12 @@ import kotlinx.coroutines.withTimeout
  * `lastJoin`. The rules accept that update only if it appends exactly the caller's own uid, the
  * household is below [MAX_HOUSEHOLD_MEMBERS], the quoted code is the household's current
  * `inviteCode`, and the invite document exists and has not expired.
+ *
+ * Offline. The listeners only report what the server said: a "no such document" answer made up
+ * from the empty local cache is ignored, and the membership search fails rather than guessing.
+ * Until the server answers, [state] is the household remembered in [cache] (so a launch without
+ * network is `Active` at once and sync resumes by itself when the network returns), or `Loading`
+ * when this user has never been seen in a household on this phone.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class FirestoreHouseholdRepository(
@@ -53,6 +58,7 @@ class FirestoreHouseholdRepository(
     private val auth: AuthRepository,
     scope: CoroutineScope,
     private val now: () -> Long = System::currentTimeMillis,
+    private val cache: HouseholdCache = HouseholdCache.Disabled,
 ) : HouseholdRepository {
 
     override val state: StateFlow<HouseholdState> = auth.currentUser
@@ -62,13 +68,22 @@ class FirestoreHouseholdRepository(
             if (uid == null) {
                 flowOf(HouseholdState.SignedOut)
             } else {
-                householdIdOf(uid)
-                    .distinctUntilChanged()
-                    .flatMapLatest { hid -> if (hid == null) flowOf(HouseholdState.None) else householdState(hid, uid) }
-                    .onStart { emit(HouseholdState.Loading) }
+                HouseholdCaching.startingFromCache(
+                    live = householdIdOf(uid)
+                        .distinctUntilChanged()
+                        .flatMapLatest { hid -> if (hid == null) flowOf(HouseholdState.None) else householdState(hid, uid) },
+                    uid = uid,
+                    cache = cache,
+                )
             }
         }
-        .stateIn(scope, SharingStarted.Eagerly, if (auth.currentUser.value == null) HouseholdState.SignedOut else HouseholdState.Loading)
+        .stateIn(scope, SharingStarted.Eagerly, initialState())
+
+    /** Known synchronously at construction, so the first value a collector sees is already right. */
+    private fun initialState(): HouseholdState {
+        val uid = auth.currentUser.value?.uid ?: return HouseholdState.SignedOut
+        return cache.load(uid)?.let { HouseholdState.Active(it) } ?: HouseholdState.Loading
+    }
 
     // ---- observing -----------------------------------------------------------------------------
 
@@ -81,10 +96,15 @@ class FirestoreHouseholdRepository(
                 // A join or create that was cut off half-way can leave the household knowing the
                 // user while users/{uid} does not point at it; repair that instead of showing "None".
                 val found = try {
-                    households().whereArrayContains(FIELD_MEMBERS, uid).limit(1).get().await()
+                    // From the server only: the local cache is empty after a restart and would say "none".
+                    households().whereArrayContains(FIELD_MEMBERS, uid).limit(1).get(Source.SERVER).await()
                         .documents.firstOrNull()?.id
                 } catch (e: CancellationException) {
                     throw e
+                } catch (e: FirebaseFirestoreException) {
+                    // Offline is not an answer: fail, and retryWhen below asks again.
+                    if (e.code == FirebaseFirestoreException.Code.UNAVAILABLE) throw e
+                    null
                 } catch (e: Exception) {
                     null
                 }
@@ -117,7 +137,14 @@ class FirestoreHouseholdRepository(
 
     private fun snapshots(ref: DocumentReference): Flow<DocumentSnapshot> = callbackFlow {
         val registration = ref.addSnapshotListener { snapshot, error ->
-            if (error != null) close(error) else if (snapshot != null) trySend(snapshot)
+            when {
+                error != null -> close(error)
+                snapshot == null -> Unit
+                // Offline with nothing cached, Firestore reports "does not exist" from its (empty)
+                // cache. That is not the server's answer; the real snapshot follows once online.
+                !snapshot.exists() && snapshot.metadata.isFromCache -> Unit
+                else -> trySend(snapshot)
+            }
         }
         awaitClose { registration.remove() }
     }

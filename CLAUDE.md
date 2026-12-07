@@ -48,10 +48,10 @@ The thing that killed previous attempts was data entry, so every design choice f
 - **Categories**: two-level (category > subcategory), kind EXPENSE or INCOME, optional monthly budget per subcategory. Seeded on first run from `app/src/main/assets/seed/` (a copy of `docs/sheet-seed/`; a test checks they match) with deterministic ids, so two phones that seed separately merge instead of duplicating.
 - **Categorisation order**: (1) manual choice on the transaction, (2) learned merchant index (normalised merchant -> subcategory, written whenever a user categorises by hand), (3) keyword/regex rules (seeded from the sheet's autofill keywords), (4) Claude, whose answers are cached in the merchant index marked as AI so they can be reviewed.
 - **Imports are staged**: every source produces a batch of candidate transactions that the user reviews before commit. Dedupe runs against existing rows (same account, amount, date within a few days, similar description). A notification-captured transaction is provisional and gets merged with the statement row when that arrives.
-- **Exclusions**: a transaction can be excluded from totals (shared, for decluttering) by hand or by an exclusion rule (pattern on description, e.g. monthly account fees).
-- **Secret gifts**: a transaction marked secret is invisible on the partner's phone and absent from their totals until the owner reveals it or a reveal date passes. Enforced by storing it in a per-user private Firestore collection, not just by UI filtering.
+- **Exclusions**: a transaction can be excluded from totals (shared, for decluttering) by hand or by an exclusion rule (pattern on description, e.g. monthly account fees). Re-including a rule-excluded row by hand sets `exclusionOverridden`, which every rule run respects (`ExclusionService.setManuallyExcluded` / `followRules`).
+- **Secret gifts**: a transaction marked secret is invisible on the partner's phone and absent from their totals until the owner reveals it or a reveal date passes. Enforced by storing it in a per-user private Firestore collection, not just by UI filtering. A daily WorkManager job (`sync/SecretRevealWorker`) processes reveal dates when the app is not opened.
 - **Reconciliation**: detectors propose links (internal transfer between own accounts, credit-card payment from chequing to card, reimbursement such as a Manulife deposit against an earlier health expense). High-confidence links are applied automatically and logged; lower-confidence ones become suggestions the user confirms or rejects. Every applied link can be undone from the log. Linked transfer/payment legs are left out of spending and income totals; a reimbursement nets against the expense it repays.
-- **Sync conflicts**: every synced row carries a per-field hybrid-logical-clock map. Merging takes the newest value per field, so edits to different fields of the same row on two phones both survive. Deletes are tombstones.
+- **Sync conflicts**: every synced row carries a per-field hybrid-logical-clock map. Merging takes the newest value per field, so edits to different fields of the same row on two phones both survive. Deletes are tombstones. When exclusion rules, category rules or merchant mappings arrive from the other phone, `sync/RemoteChangeReactor` re-runs them (debounced, no AI) over local transactions.
 
 ## Data layer rules
 
@@ -73,6 +73,7 @@ The thing that killed previous attempts was data entry, so every design choice f
   `output_config.format` (`Schema` helper); set `effort` explicitly; read content blocks by type (thinking blocks come first).
 - The model reads and judges; code does the arithmetic. Amounts cross the API as printed text and are parsed to cents in
   code; ids cross as short codes (S1, M1, R1). Chat figures come only from `SpendingToolbox` results.
+- Chat totals are `domain/report` totals: `SpendingToolbox` reads `ReportData` from `container.reports` and only relabels groups.
 - Keep prompt prefixes stable (instructions, category list, tool list) and put dates and per-request data after the cache
   marker. Tests use `FakeClaudeApi` (an OkHttp interceptor with Messages API fixtures); no real key in tests.
 

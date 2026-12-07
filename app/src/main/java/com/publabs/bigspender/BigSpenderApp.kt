@@ -21,6 +21,8 @@ class BigSpenderApp : Application() {
             }
             container.syncEngine.start()
         }
+        // Daily: reveal secret gifts whose date has come, even if the app is never opened.
+        com.publabs.bigspender.sync.SecretRevealWorker.schedule(this)
     }
 
     private companion object {

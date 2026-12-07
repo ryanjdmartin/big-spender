@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.stateIn
 object FirebaseSync {
     private const val TAG = "FirebaseSync"
     private const val PREFS = "sync"
+    private const val PREFS_HOUSEHOLD = "household"
 
     /**
      * Replaces the container's local-only `auth`, `household` and `syncEngine` with the Firebase
@@ -51,7 +52,10 @@ object FirebaseSync {
                 .build()
 
             val auth = FirebaseAuthRepository(FirebaseAuth.getInstance(app), BuildConfig.GOOGLE_WEB_CLIENT_ID, appContext)
-            val household = FirestoreHouseholdRepository(firestore, auth, container.appScope)
+            val household = FirestoreHouseholdRepository(
+                firestore, auth, container.appScope,
+                cache = SharedPrefsHouseholdCache(appContext.getSharedPreferences(PREFS_HOUSEHOLD, Context.MODE_PRIVATE)),
+            )
 
             val session = combine(auth.currentUser, household.state) { user, state ->
                 val active = state as? HouseholdState.Active
@@ -64,6 +68,13 @@ object FirebaseSync {
                     }
                 }
                 .stateIn(container.appScope, SharingStarted.Eagerly, null)
+
+            // Rules arriving from the other phone are re-run over this phone's transactions.
+            val reactor = RemoteChangeReactor(
+                reapplyExclusions = { container.exclusions.reapplyAll() },
+                categorize = { container.categorization.categorizeAll(useAi = false) },
+            )
+            reactor.start(container.appScope)
 
             val tables = container.syncStores.map { it.collection }.toTypedArray()
             val engine = FirestoreSyncEngine(
@@ -79,6 +90,7 @@ object FirebaseSync {
                     .map { }
                     .conflate(),
                 online = connectivity(appContext),
+                onRemoteChange = reactor::onRemoteChange,
             )
 
             container.auth = auth

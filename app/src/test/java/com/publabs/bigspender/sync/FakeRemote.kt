@@ -14,6 +14,8 @@ import com.publabs.bigspender.data.repo.SubcategoryRepository
 import com.publabs.bigspender.data.repo.TransactionRepository
 import com.publabs.bigspender.data.repo.TransactionSplitRepository
 import com.publabs.bigspender.data.seed.Seeder
+import com.publabs.bigspender.domain.categorize.CategorizationService
+import com.publabs.bigspender.domain.exclude.ExclusionService
 import com.publabs.bigspender.domain.sync.HlcClock
 import com.publabs.bigspender.domain.sync.SyncStore
 import java.io.IOException
@@ -140,6 +142,18 @@ class TestDevice(
         context.assets.open("${Seeder.ASSET_DIR}/$name").bufferedReader().use { it.readText() }
     }
 
+    val exclusions = ExclusionService(exclusionRules, transactions, runner)
+    val categorization = CategorizationService(transactions, merchantMappings, categoryRules, categories, accounts) {
+        error("no AI in sync tests")
+    }
+
+    /** Wired like FirebaseSync does, but run by hand with `reactor.runPending()` (no timer). */
+    val reactor = RemoteChangeReactor(
+        reapplyExclusions = { exclusions.reapplyAll() },
+        categorize = { categorization.categorizeAll(useAi = false) },
+        debounceMs = 20,
+    )
+
     val session = MutableStateFlow<SyncSession?>(SyncSession(uid, "household-1", backend.store(uid, node)))
     val prefs = InMemorySyncPrefs()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -155,6 +169,7 @@ class TestDevice(
         config = FirestoreSyncEngine.Config(pushDebounceMs = 20, minBackoffMs = 50, maxBackoffMs = 200),
         now = wallClock,
         today = today,
+        onRemoteChange = reactor::onRemoteChange,
     )
 
     suspend fun sync() = engine.syncOnce(session.value!!)

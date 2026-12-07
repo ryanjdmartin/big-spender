@@ -72,6 +72,12 @@ class FirestoreSyncEngine(
     private val config: Config = Config(),
     private val now: () -> Long = System::currentTimeMillis,
     private val today: () -> LocalDate = LocalDate::now,
+    /**
+     * Called with the collection name whenever a merge with the server changed a local row (a
+     * pulled document, or the partner's values adopted while pushing). Must be quick and must not
+     * call back into the engine; see [RemoteChangeReactor].
+     */
+    private val onRemoteChange: (collection: String) -> Unit = {},
 ) : SyncEngine {
 
     data class Config(
@@ -327,7 +333,8 @@ class FirestoreSyncEngine(
                 }
                 chunk.forEachIndexed { index, row ->
                     when (val outcome = outcomes[index]) {
-                        is PushOutcome.Synced -> store.applyRemoteJson(outcome.merged)
+                        is PushOutcome.Synced ->
+                            if (store.applyRemoteJson(outcome.merged).localChanged) onRemoteChange(collection)
                         PushOutcome.PurgeLocal -> purge(collection, SyncDocs.string(row, "id").orEmpty())
                         PushOutcome.Skipped -> Unit
                     }
@@ -432,6 +439,7 @@ class FirestoreSyncEngine(
         }
 
         val result = store.applyRemoteJson(doc.data)
+        if (result.localChanged) onRemoteChange(collection.name)
         var needsPush = result.remoteNeedsUpdate
 
         if (shared && collection.name == SyncDocs.TRANSACTION_SPLITS) {

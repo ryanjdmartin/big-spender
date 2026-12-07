@@ -34,7 +34,10 @@ sealed interface HouseholdState {
 
     data object SignedOut : HouseholdState
 
-    /** Signed in, membership not known yet (needs the network the first time). */
+    /**
+     * Signed in, membership not known yet. Only seen until the server has answered once for this
+     * user on this phone; later launches start from the remembered household, also offline.
+     */
     data object Loading : HouseholdState
 
     /** Signed in, not in a household: offer "Create household" and "Join with code". */
