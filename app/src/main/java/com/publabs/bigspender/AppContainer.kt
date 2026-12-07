@@ -1,0 +1,113 @@
+package com.publabs.bigspender
+
+import android.content.Context
+import com.publabs.bigspender.ai.AiServices
+import com.publabs.bigspender.data.AppDatabase
+import com.publabs.bigspender.data.repo.AccountRepository
+import com.publabs.bigspender.data.repo.CategoryRepository
+import com.publabs.bigspender.data.repo.CategoryRuleRepository
+import com.publabs.bigspender.data.repo.ChatRepository
+import com.publabs.bigspender.data.repo.ExclusionRuleRepository
+import com.publabs.bigspender.data.repo.ImportRepository
+import com.publabs.bigspender.data.repo.MerchantMappingRepository
+import com.publabs.bigspender.data.repo.NotificationRepository
+import com.publabs.bigspender.data.repo.ReconciliationRepository
+import com.publabs.bigspender.data.repo.RoomTransactionRunner
+import com.publabs.bigspender.data.repo.SettingsRepository
+import com.publabs.bigspender.data.repo.SubcategoryRepository
+import com.publabs.bigspender.data.repo.TransactionRepository
+import com.publabs.bigspender.data.repo.TransactionRunner
+import com.publabs.bigspender.data.repo.TransactionSplitRepository
+import com.publabs.bigspender.data.seed.Seeder
+import com.publabs.bigspender.domain.sync.HlcClock
+import com.publabs.bigspender.domain.sync.SyncStore
+import com.publabs.bigspender.sync.AuthRepository
+import com.publabs.bigspender.sync.LocalAuthRepository
+import com.publabs.bigspender.sync.NoOpSyncEngine
+import com.publabs.bigspender.sync.SyncEngine
+import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+
+/**
+ * Manual dependency injection: one instance per process, created by [BigSpenderApp].
+ * Screens reach it through `LocalContext.current.appContainer` (see ui/AppContainerAccess.kt).
+ *
+ * [database] can be supplied by tests (in-memory); production uses the on-disk database.
+ */
+class AppContainer(
+    context: Context,
+    val database: AppDatabase = AppDatabase.create(context),
+) {
+    private val appContext: Context = context.applicationContext
+
+    /** Lives as long as the process; for work that must outlive a screen (seeding, sync, imports). */
+    val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** Stable id of this install; the node part of every HLC this phone issues. */
+    val nodeId: String = loadOrCreateNodeId(appContext)
+    val hlcClock: HlcClock = HlcClock(nodeId)
+    val transactionRunner: TransactionRunner = RoomTransactionRunner(database)
+
+    // ---- synced repositories -------------------------------------------------------------------
+    val accounts = AccountRepository(database.accountDao(), hlcClock, transactionRunner)
+    val categories = CategoryRepository(database.categoryDao(), database.subcategoryDao(), hlcClock, transactionRunner)
+    val subcategories = SubcategoryRepository(database.subcategoryDao(), hlcClock, transactionRunner)
+    val merchantMappings = MerchantMappingRepository(database.merchantMappingDao(), hlcClock, transactionRunner)
+    val categoryRules = CategoryRuleRepository(database.categoryRuleDao(), hlcClock, transactionRunner)
+    val exclusionRules = ExclusionRuleRepository(database.exclusionRuleDao(), hlcClock, transactionRunner)
+    val transactionSplits = TransactionSplitRepository(database.transactionSplitDao(), hlcClock, transactionRunner)
+    val transactions = TransactionRepository(
+        database.transactionDao(), transactionSplits, merchantMappings, hlcClock, transactionRunner,
+    )
+    val reconciliation = ReconciliationRepository(
+        database.reconciliationLinkDao(), transactions, hlcClock, transactionRunner,
+    )
+    val settings = SettingsRepository(database.householdSettingsDao(), hlcClock, transactionRunner)
+
+    /**
+     * Every synced table, in an order safe for pulling (referenced rows before the rows that
+     * reference them). The sync engine iterates this list.
+     */
+    val syncStores: List<SyncStore<*>> = listOf(
+        settings, accounts, categories, subcategories, categoryRules, exclusionRules,
+        merchantMappings, transactions, transactionSplits, reconciliation,
+    )
+
+    // ---- local-only repositories ---------------------------------------------------------------
+    val imports = ImportRepository(database.importDao(), transactionRunner)
+    val notifications = NotificationRepository(database.capturedNotificationDao())
+    val chat = ChatRepository(database.chatDao())
+
+    val seeder = Seeder(database, transactionRunner) { name ->
+        appContext.assets.open("${Seeder.ASSET_DIR}/$name").bufferedReader().use { it.readText() }
+    }
+
+    // ---- replaceable services ------------------------------------------------------------------
+    // Local-only defaults. The sync and AI work swaps these for the Firebase / Claude
+    // implementations (they are `var` so that wiring stays in this file).
+
+    /** True when the build carries Firebase settings (see local.properties.example). */
+    val firebaseConfigured: Boolean =
+        BuildConfig.FIREBASE_PROJECT_ID.isNotEmpty() &&
+            BuildConfig.FIREBASE_APP_ID.isNotEmpty() &&
+            BuildConfig.FIREBASE_API_KEY.isNotEmpty()
+
+    var auth: AuthRepository = LocalAuthRepository()
+    var syncEngine: SyncEngine = NoOpSyncEngine()
+    var ai: AiServices = AiServices.notConfigured()
+
+    private fun loadOrCreateNodeId(context: Context): String {
+        val prefs = context.getSharedPreferences(PREFS_DEVICE, Context.MODE_PRIVATE)
+        prefs.getString(KEY_NODE_ID, null)?.let { return it }
+        val created = UUID.randomUUID().toString().replace("-", "").take(12)
+        prefs.edit().putString(KEY_NODE_ID, created).apply()
+        return created
+    }
+
+    private companion object {
+        const val PREFS_DEVICE = "device"
+        const val KEY_NODE_ID = "hlc_node_id"
+    }
+}
