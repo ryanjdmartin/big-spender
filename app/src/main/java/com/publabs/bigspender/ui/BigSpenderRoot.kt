@@ -31,6 +31,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.publabs.bigspender.ui.chat.chatGraph
+import com.publabs.bigspender.ui.importing.PendingNavigationEffect
 import com.publabs.bigspender.ui.importing.importGraph
 import com.publabs.bigspender.ui.inbox.inboxBadgeCount
 import com.publabs.bigspender.ui.inbox.inboxGraph
@@ -119,4 +120,6 @@ fun BigSpenderRoot() {
             settingsGraph(navController)
         }
     }
+    // Navigation asked for from outside the composition (a share intent opens the Import tab).
+    PendingNavigationEffect(navController)
 }

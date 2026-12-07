@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Files the app hands to other apps through its FileProvider; both live in the cache directory. -->
+<paths>
+    <!-- Receipt photo the camera app writes into (ui/importing/ReceiptSplitScreen). -->
+    <cache-path name="receipts" path="receipts/" />
+    <!-- CSV export sent through the share sheet (ui/settings). -->
+    <cache-path name="exports" path="exports/" />
+</paths>
