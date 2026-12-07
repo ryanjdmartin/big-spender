@@ -1,0 +1,76 @@
+package com.publabs.bigspender.ui.transactions
+
+import com.publabs.bigspender.data.entity.Transaction
+import com.publabs.bigspender.data.model.Direction
+import com.publabs.bigspender.data.model.TransactionFilter
+import java.time.LocalDate
+
+enum class ExcludedFilter(val label: String) {
+    HIDE("Excluded hidden"), SHOW("Excluded shown"), ONLY("Excluded only")
+}
+
+/** What the transaction list is filtered by; [toQuery] turns it into the repository's filter. */
+data class TxFilterState(
+    val text: String = "",
+    val from: LocalDate? = null,
+    val to: LocalDate? = null,
+    val accountId: String? = null,
+    /** A whole category; ignored when [subcategoryId] is set. */
+    val categoryId: String? = null,
+    val subcategoryId: String? = null,
+    val direction: Direction? = null,
+    val uncategorizedOnly: Boolean = false,
+    val provisionalOnly: Boolean = false,
+    val excluded: ExcludedFilter = ExcludedFilter.HIDE,
+) {
+    fun toQuery(limit: Int = LIST_LIMIT): TransactionFilter = TransactionFilter(
+        from = from,
+        to = to,
+        accountId = accountId,
+        categoryId = if (subcategoryId == null && !uncategorizedOnly) categoryId else null,
+        subcategoryId = if (uncategorizedOnly) null else subcategoryId,
+        direction = direction,
+        text = text.trim().takeIf { it.isNotEmpty() },
+        excluded = when (excluded) {
+            ExcludedFilter.HIDE -> false
+            ExcludedFilter.SHOW -> null
+            ExcludedFilter.ONLY -> true
+        },
+        provisional = if (provisionalOnly) true else null,
+        uncategorizedOnly = uncategorizedOnly,
+        limit = limit,
+    )
+
+    /** How many filters differ from the default (the search text counts as one). */
+    val activeCount: Int
+        get() = listOf(
+            text.isNotBlank(), from != null || to != null, accountId != null,
+            categoryId != null || subcategoryId != null, direction != null, uncategorizedOnly,
+            provisionalOnly, excluded != ExcludedFilter.HIDE,
+        ).count { it }
+
+    /** The same filter with everything but the search text reset. */
+    fun cleared(): TxFilterState = TxFilterState(text = text)
+
+    companion object {
+        const val LIST_LIMIT = 2000
+    }
+}
+
+data class TxRow(val tx: Transaction, val accountName: String, val splitCount: Int)
+
+/** The rows of one day, newest day first, with the day's net of what is listed. */
+data class DayGroup(val date: LocalDate, val netCents: Long, val rows: List<TxRow>)
+
+/**
+ * Groups rows (already newest first) by day. The day's net counts income as plus and spending as
+ * minus, leaving out excluded rows and linked transfer legs, which are not spending either.
+ */
+fun groupByDay(rows: List<TxRow>): List<DayGroup> =
+    rows.groupBy { it.tx.date }.entries
+        .sortedByDescending { it.key }
+        .map { (date, members) ->
+            val net = members.filter { !it.tx.excluded && it.tx.linkGroupId == null }
+                .sumOf { if (it.tx.direction == Direction.INCOME) it.tx.amountCents else -it.tx.amountCents }
+            DayGroup(date, net, members)
+        }

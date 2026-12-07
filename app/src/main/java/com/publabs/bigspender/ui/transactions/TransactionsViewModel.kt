@@ -1,0 +1,160 @@
+package com.publabs.bigspender.ui.transactions
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.publabs.bigspender.AppContainer
+import com.publabs.bigspender.data.entity.Account
+import com.publabs.bigspender.data.model.CategorySource
+import com.publabs.bigspender.data.model.LinkType
+import com.publabs.bigspender.ui.components.CategoryLookup
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class TransactionsState(
+    val filter: TxFilterState = TxFilterState(),
+    /** Null while the first query runs. */
+    val groups: List<DayGroup>? = null,
+    val count: Int = 0,
+    /** True when the list was cut off at the query limit. */
+    val truncated: Boolean = false,
+    val accounts: List<Account> = emptyList(),
+    val lookup: CategoryLookup = CategoryLookup.EMPTY,
+    val selection: Set<String> = emptySet(),
+    val busy: Boolean = false,
+)
+
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
+class TransactionsViewModel(
+    private val container: AppContainer,
+    initialFilter: TxFilterState = TxFilterState(),
+) : ViewModel() {
+    private val transactions = container.transactions
+
+    private val filter = MutableStateFlow(initialFilter)
+    private val selection = MutableStateFlow<Set<String>>(emptySet())
+    private val busy = MutableStateFlow(false)
+    private val _messages = Channel<String>(Channel.BUFFERED)
+    val messages: Flow<String> = _messages.receiveAsFlow()
+
+    private val rows: Flow<List<TxRow>> = combine(
+        filter
+            .map { it.toQuery() }
+            // Typing should not run a query per keystroke.
+            .debounce(150)
+            .distinctUntilChanged()
+            .flatMapLatest { query ->
+                transactions.observe(query).mapLatest { list ->
+                    list to container.transactionSplits.getForTransactions(list.map { it.id })
+                }
+            },
+        container.accounts.observeAll(includeArchived = true),
+    ) { (list, splits), accounts ->
+        val names = accounts.associate { it.id to it.name }
+        list.map { TxRow(it, names[it.accountId] ?: "Unknown account", splits[it.id]?.size ?: 0) }
+    }
+
+    val state: StateFlow<TransactionsState> = combine(
+        filter,
+        rows.map { Triple(groupByDay(it), it.size, it.map { r -> r.tx.id }.toSet()) }.flowOn(Dispatchers.Default),
+        container.accounts.observeAll(includeArchived = false),
+        container.categories.observeTree(includeArchived = true).map(::CategoryLookup),
+        combine(selection, busy, ::Pair),
+    ) { f, grouped, accounts, lookup, (selected, isBusy) ->
+        TransactionsState(
+            filter = f,
+            groups = grouped.first,
+            count = grouped.second,
+            truncated = grouped.second >= TxFilterState.LIST_LIMIT,
+            accounts = accounts,
+            lookup = lookup,
+            // Rows that left the list (filtered out, deleted) drop out of the selection.
+            selection = selected intersect grouped.third,
+            busy = isBusy,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TransactionsState(filter = initialFilter))
+
+    fun setFilter(transform: (TxFilterState) -> TxFilterState) = filter.update(transform)
+
+    fun toggleSelected(id: String) = selection.update { if (id in it) it - id else it + id }
+    fun clearSelection() {
+        selection.value = emptySet()
+    }
+
+    /** The user's pick for [ids] (null clears the category). Reports how far the choice spread. */
+    fun categorize(ids: Collection<String>, subcategoryId: String?) = guarded {
+        val idList = ids.toList()
+        if (idList.isEmpty()) return@guarded
+        if (idList.size == 1) {
+            val result = container.categorization.setManualCategory(idList.single(), subcategoryId)
+            val others = result?.alsoCategorized?.size ?: 0
+            if (others > 0) say("Also categorised $others ${if (others == 1) "other" else "others"} from ${result!!.transaction.merchant.ifBlank { "this merchant" }}")
+        } else {
+            val done = transactions.setCategoryForAll(idList, subcategoryId, CategorySource.MANUAL)
+            var others = 0
+            if (subcategoryId != null) {
+                done.map { it.normalizedMerchant }.distinct().forEach {
+                    others += container.categorization.applyMappingToUncategorized(it).size
+                }
+            }
+            say(
+                "Categorised ${done.size}" + if (others > 0) ", and $others ${if (others == 1) "other" else "others"} from the same merchants" else "",
+            )
+        }
+        clearSelection()
+    }
+
+    fun setExcluded(ids: Collection<String>, excluded: Boolean) = guarded {
+        var changed = 0
+        ids.forEach { if (container.exclusions.setManuallyExcluded(it, excluded) != null) changed++ }
+        say(if (excluded) "Excluded $changed from totals" else "$changed back in totals")
+        clearSelection()
+    }
+
+    fun link(ids: Collection<String>, type: LinkType) = guarded {
+        container.reconciliationService.linkManually(type, ids.toList())
+        say(
+            when (type) {
+                LinkType.INTERNAL_TRANSFER -> "Linked as a transfer: left out of spending and income"
+                LinkType.CARD_PAYMENT -> "Linked as a card payment: left out of spending and income"
+                LinkType.REIMBURSEMENT -> "Linked as a reimbursement: it now reduces the expense"
+            },
+        )
+        clearSelection()
+    }
+
+    private fun say(message: String) {
+        _messages.trySend(message)
+    }
+
+    /** Runs a write, showing progress, and turns the services' documented exceptions into a message. */
+    private fun guarded(block: suspend () -> Unit) = viewModelScope.launch {
+        busy.value = true
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            say(e.message ?: "That did not work")
+        } finally {
+            busy.value = false
+        }
+    }
+}
