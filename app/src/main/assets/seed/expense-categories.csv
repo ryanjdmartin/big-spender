@@ -1,0 +1,40 @@
+category,subcategory,monthly_budget,autofill_keywords (remaining columns)
+Food,Restaurant,275.00
+Food,Grocery,900.00,Ethnic,M&M,Zehrs,Wal-Mart Grocery,Freshco,Market Fresh,Food Basics,Farm Boy,Metro,Bulk Barn,Fresh Box,Great Canadian Bag
+Food,Treats,50.00,Big Bear,Tim Hortons,Farah Foods
+Food,Alcohol,100.00,Lcbo,Royal City Brew,The Beer Store
+Goods,Household/toiletries,100.00,Wal-Mart Household,Amzn Mktp,Shoppers,Amazon
+Goods,Julie clothing,100.00
+Goods,Ryan clothing,50.00
+Car Expenses,Gas,100.00,Esso,Petro Canada,Shell,Pioneer Stn
+Car Expenses,Parking,30.00
+Car Expenses,Car maintenance,10.00
+Pets,Dog food/care,40.00,Global Pet Foods
+Pets,Dog vet,200.00
+Health,Dental,75.00,Westwood Dental Group
+Health,Vision,25.00
+Health,Drugs,25.00,Prime Care,Lifelabs
+Kids,Childcare,50.00
+Kids,Sophie Toys,50.00
+Kids,Sophie clothing,75.00
+Fun,Ryan Toys,30.00
+Fun,Video/board games,30.00
+Fun,Yarn/crafts,10.00,Len'S
+Fun,Date nights/couples time,50.00
+Fun,Family fun/vacation,75.00
+Gifts,Gifts for Others,25.00
+House Stuff,Furniture/appliances,30.00
+House Stuff,Renovations/repairs,100.00
+House Stuff,Yard/garden,200.00
+Utilities,Hydro,200.00,Hydro
+Utilities,Water,20.00
+Utilities,Gas,240.00,Enbridge
+Utilities,Internet,332.45,Rogers
+Utilities,Phones,1600.00,Telus,Koodo
+Utilities,TV / Streaming,262.58,Google,Youtube
+Insurance,Car/Home Insurance,330.16
+Insurance,OPIP insurance,100.00
+Taxes,Property taxes,202.61,City Of Guelph- Tax
+Taxes,Legal,3989.18
+Debt,Mortgage,4000.00
+Investments,General,4000.00

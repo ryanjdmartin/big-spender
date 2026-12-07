@@ -1,0 +1,84 @@
+package com.publabs.bigspender.data.repo
+
+import com.publabs.bigspender.data.dao.CapturedNotificationDao
+import com.publabs.bigspender.data.dao.ChatDao
+import com.publabs.bigspender.data.dao.ImportDao
+import com.publabs.bigspender.data.entity.CapturedNotification
+import com.publabs.bigspender.data.entity.ChatMessage
+import com.publabs.bigspender.data.entity.ImportBatch
+import com.publabs.bigspender.data.entity.StagedTransaction
+import com.publabs.bigspender.data.model.BatchStatus
+import com.publabs.bigspender.data.model.ChatRole
+import com.publabs.bigspender.data.model.SourceType
+import kotlinx.coroutines.flow.Flow
+
+/* Repositories for the local-only tables. No sync bookkeeping. */
+
+/** Storage for import batches and their staged rows. The pipeline logic lives in `ingest/`. */
+class ImportRepository(
+    private val dao: ImportDao,
+    private val tx: TransactionRunner,
+    private val now: () -> Long = System::currentTimeMillis,
+) {
+    fun observeBatches(): Flow<List<ImportBatch>> = dao.observeBatches()
+    fun observeBatches(status: BatchStatus): Flow<List<ImportBatch>> = dao.observeBatchesByStatus(status)
+    fun observeBatch(id: String): Flow<ImportBatch?> = dao.observeBatch(id)
+    suspend fun getBatch(id: String): ImportBatch? = dao.getBatch(id)
+
+    fun observeStaged(batchId: String): Flow<List<StagedTransaction>> = dao.observeStaged(batchId)
+    suspend fun getStaged(batchId: String): List<StagedTransaction> = dao.getStaged(batchId)
+    suspend fun getStagedById(id: String): StagedTransaction? = dao.getStagedById(id)
+
+    /** Creates a STAGED batch holding [staged] (their `batchId` is overwritten). Returns the batch. */
+    suspend fun createBatch(
+        sourceType: SourceType,
+        sourceLabel: String,
+        staged: List<StagedTransaction>,
+        rawPayloadPath: String? = null,
+    ): ImportBatch = tx.run {
+        val batch = ImportBatch(
+            sourceType = sourceType,
+            createdAt = now(),
+            sourceLabel = sourceLabel,
+            rawPayloadPath = rawPayloadPath,
+        )
+        dao.upsertBatch(batch)
+        dao.upsertStaged(staged.mapIndexed { i, s -> s.copy(batchId = batch.id, sortOrder = i) })
+        batch
+    }
+
+    suspend fun upsertBatch(batch: ImportBatch) = dao.upsertBatch(batch)
+    suspend fun upsertStaged(item: StagedTransaction) = dao.upsertStaged(listOf(item))
+    suspend fun upsertStaged(items: List<StagedTransaction>) = dao.upsertStaged(items)
+    suspend fun deleteStaged(id: String) = dao.deleteStaged(id)
+
+    suspend fun setBatchStatus(id: String, status: BatchStatus, error: String? = null) =
+        dao.setBatchStatus(id, status, error)
+
+    /** Removes a batch and its staged rows entirely (committed transactions are unaffected). */
+    suspend fun deleteBatch(id: String) = tx.run {
+        dao.deleteStagedForBatch(id)
+        dao.deleteBatchRow(id)
+    }
+}
+
+class NotificationRepository(private val dao: CapturedNotificationDao) {
+    fun observeRecent(limit: Int = 200): Flow<List<CapturedNotification>> = dao.observeRecent(limit)
+    suspend fun get(id: String): CapturedNotification? = dao.get(id)
+    suspend fun getUnparsed(): List<CapturedNotification> = dao.getUnparsed()
+    suspend fun save(notification: CapturedNotification) = dao.upsert(notification)
+    suspend fun deleteOlderThan(beforeMs: Long) = dao.deleteOlderThan(beforeMs)
+}
+
+class ChatRepository(
+    private val dao: ChatDao,
+    private val now: () -> Long = System::currentTimeMillis,
+) {
+    fun observeAll(): Flow<List<ChatMessage>> = dao.observeAll()
+    suspend fun getRecent(limit: Int = 40): List<ChatMessage> = dao.getRecent(limit)
+
+    suspend fun append(role: ChatRole, content: String): ChatMessage =
+        ChatMessage(role = role, content = content, createdAt = now()).also { dao.upsert(it) }
+
+    suspend fun clear() = dao.clear()
+}
