@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Three rising bars: spending over time. Kept inside the 66dp adaptive-icon safe zone. -->
+    <path android:fillColor="#FFFFFF" android:pathData="M34,58h10v16h-10z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M49,46h10v28h-10z" />
+    <path android:fillColor="#FFD54F" android:pathData="M64,34h10v40h-10z" />
+</vector>

@@ -23,6 +23,13 @@ The thing that killed previous attempts was data entry, so every design choice f
 - Android SDK: `C:\Users\jam82\Android\Sdk` (platforms 35, 36; build-tools 35.0.1, 36.1.0). `local.properties` sets `sdk.dir` (git-ignored).
 - Run from Git Bash in the repo: `./gradlew :app:assembleDebug`, `./gradlew :app:testDebugUnitTest`.
 - The machine is small (4 cores, 14 GB). One Gradle build at a time; keep `org.gradle.jvmargs` at or under 2g.
+- Toolchain: Gradle 9.8.1 wrapper, AGP 9.5.3 using its built-in Kotlin (do not apply `org.jetbrains.kotlin.android`;
+  the root build declares it `apply false` only to pin Kotlin 2.5.0), KSP 2.3.15, compileSdk/targetSdk 36, minSdk 29.
+  Every dependency the planned features need is already in `gradle/libs.versions.toml` and `app/build.gradle.kts`.
+- Do not bump Compose BOM, core-ktx, lifecycle, navigation, activity, OkHttp or Coil past the pinned versions: their
+  newer releases need compileSdk 37 and only platforms 35/36 are installed (`checkDebugAarMetadata` fails otherwise).
+- Unit tests are JVM tests in `app/src/test`. Anything touching Room runs under Robolectric with the in-memory
+  database (`RepositoryTest` is the pattern: `AppContainer(context, AppDatabase.inMemory(context))`).
 
 ## Package layout (`app/src/main/java/com/publabs/bigspender/`)
 
@@ -38,13 +45,25 @@ The thing that killed previous attempts was data entry, so every design choice f
 ## Core concepts
 
 - **Accounts**: CIBC Visa (Ryan), BMO Mastercard (Julie), TD chequing (shared), Scotiabank chequing (shared). User-editable.
-- **Categories**: two-level (category > subcategory), kind EXPENSE or INCOME, optional monthly budget per subcategory. Seeded from `docs/sheet-seed/`.
+- **Categories**: two-level (category > subcategory), kind EXPENSE or INCOME, optional monthly budget per subcategory. Seeded on first run from `app/src/main/assets/seed/` (a copy of `docs/sheet-seed/`; a test checks they match) with deterministic ids, so two phones that seed separately merge instead of duplicating.
 - **Categorisation order**: (1) manual choice on the transaction, (2) learned merchant index (normalised merchant -> subcategory, written whenever a user categorises by hand), (3) keyword/regex rules (seeded from the sheet's autofill keywords), (4) Claude, whose answers are cached in the merchant index marked as AI so they can be reviewed.
 - **Imports are staged**: every source produces a batch of candidate transactions that the user reviews before commit. Dedupe runs against existing rows (same account, amount, date within a few days, similar description). A notification-captured transaction is provisional and gets merged with the statement row when that arrives.
 - **Exclusions**: a transaction can be excluded from totals (shared, for decluttering) by hand or by an exclusion rule (pattern on description, e.g. monthly account fees).
 - **Secret gifts**: a transaction marked secret is invisible on the partner's phone and absent from their totals until the owner reveals it or a reveal date passes. Enforced by storing it in a per-user private Firestore collection, not just by UI filtering.
 - **Reconciliation**: detectors propose links (internal transfer between own accounts, credit-card payment from chequing to card, reimbursement such as a Manulife deposit against an earlier health expense). High-confidence links are applied automatically and logged; lower-confidence ones become suggestions the user confirms or rejects. Every applied link can be undone from the log. Linked transfer/payment legs are left out of spending and income totals; a reimbursement nets against the expense it repays.
 - **Sync conflicts**: every synced row carries a per-field hybrid-logical-clock map. Merging takes the newest value per field, so edits to different fields of the same row on two phones both survive. Deletes are tombstones.
+
+## Data layer rules
+
+- Synced entities implement `SyncedEntity` (`id`, `updatedAt`, `deleted`, `fieldClocks`, `dirty`) and are `@Serializable`;
+  the same JSON form is used to diff writes, to merge, and as the Firestore document.
+- Write synced tables only through the repositories in `data/repo` (`upsert`, `update(id) { it.copy(..) }`, `delete`).
+  They stamp changed fields with an HLC and set `updatedAt` and `dirty`. DAOs are for reads and for the repositories.
+- No SQL foreign keys (rows arrive from the other phone in any order); tolerate dangling ids.
+- The sync engine works through `AppContainer.syncStores` (`SyncStore`: `getDirty`, `markClean`, `applyRemote`).
+- Schema changes: bump `AppDatabase.version`, add a migration, commit the new file under `app/schemas/`, and give new
+  entity properties a default value so older documents still decode.
+- Services that later work replaces (`auth`, `syncEngine`, `ai`) are `var`s on `AppContainer` with local-only defaults.
 
 ## Conventions
 

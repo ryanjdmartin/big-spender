@@ -1,0 +1,3 @@
+<resources>
+    <style name="Theme.BigSpender" parent="android:Theme.Material.NoActionBar" />
+</resources>

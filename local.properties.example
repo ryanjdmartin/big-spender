@@ -1,0 +1,12 @@
+# Copy to local.properties (git-ignored) and fill in. Only sdk.dir is required to build.
+sdk.dir=C\:\\Users\\jam82\\Android\\Sdk
+
+# Optional: Firebase sync. Leave blank or omit to run local-only (no sign-in, no sync).
+# Values come from the Firebase console (Project settings > Your apps > Android app).
+# The google-services plugin is deliberately not used; these become BuildConfig fields
+# and Firebase is initialised manually.
+firebase.projectId=
+firebase.appId=
+firebase.apiKey=
+# OAuth 2.0 *web* client id (Authentication > Sign-in method > Google > Web SDK configuration).
+google.webClientId=

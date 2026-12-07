@@ -1,0 +1,4 @@
+<resources>
+    <!-- Window theme only; all UI colours come from the Compose Material 3 theme. -->
+    <style name="Theme.BigSpender" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>
