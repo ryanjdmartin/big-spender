@@ -87,6 +87,37 @@ class AppContainer(
         appContext.assets.open("${Seeder.ASSET_DIR}/$name").bufferedReader().use { it.readText() }
     }
 
+    // ---- domain services (categorisation, import, exclusions, reconciliation, reports) -----------
+    // They read `ai` / `auth` through lambdas on each use, so swapping those later is picked up.
+    val categorization = com.publabs.bigspender.domain.categorize.CategorizationService(
+        transactions, merchantMappings, categoryRules, categories, accounts,
+    ) { ai.categorizer }
+    val exclusions = com.publabs.bigspender.domain.exclude.ExclusionService(exclusionRules, transactions, transactionRunner)
+    val reconciliationService = com.publabs.bigspender.domain.reconcile.ReconciliationService(
+        transactions, reconciliation, accounts, categories, settings,
+        advisor = { ai.reconciliationAdvisor },
+        currentUid = { auth.currentUser.value?.uid },
+    )
+    val reports = com.publabs.bigspender.domain.report.ReportService(transactions, categories)
+
+    /** The staging pipeline; also the direct "add transaction" path (`addDirect`). */
+    val importPipeline = com.publabs.bigspender.ingest.DefaultImportPipeline(
+        accounts, transactions, imports, exclusionRules, merchantMappings, categorization, transactionRunner,
+        currentUid = { auth.currentUser.value?.uid },
+        afterCommit = { from, to -> reconciliationService.runForRange(from, to) },
+    )
+
+    /** Screenshot / PDF import from the picker or the share target. */
+    val documentImporter = com.publabs.bigspender.ingest.DocumentImporter(
+        appContext,
+        com.publabs.bigspender.ingest.ScreenshotPdfSource({ ai.documentExtractor }, accounts),
+        importPipeline,
+        imports,
+    )
+    val notificationIngestor = com.publabs.bigspender.ingest.notification.NotificationIngestor(
+        accounts, notifications, importPipeline,
+    )
+
     // ---- replaceable services ------------------------------------------------------------------
     // Local-only defaults. The sync and AI work swaps these for the Firebase / Claude
     // implementations (they are `var` so that wiring stays in this file).

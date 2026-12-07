@@ -43,7 +43,10 @@ class ReconciliationRepository(
         detectedBy: DetectedBy,
         byUid: String? = null,
     ): ReconciliationLink = tx.run {
-        require(transactionIds.distinct().size >= 2) { "A link needs at least two transactions" }
+        // One id is allowed for a card payment whose other leg has not been imported yet.
+        require(transactionIds.distinct().size >= 2 || (type == LinkType.CARD_PAYMENT && transactionIds.size == 1)) {
+            "A link needs at least two transactions"
+        }
         val timestamp = now()
         val link = upsert(
             ReconciliationLink(
@@ -80,6 +83,22 @@ class ReconciliationRepository(
         }
         link
     }
+
+    /**
+     * Replaces a link's member transactions (a single-leg card payment gaining its other leg),
+     * keeping its status. Rows that left the link are detached; while active, new ones are attached.
+     */
+    suspend fun setMembers(id: String, transactionIds: List<String>, confidence: Float, reason: String): ReconciliationLink? =
+        tx.run {
+            val ids = transactionIds.distinct()
+            val link = update(id) {
+                it.copy(transactionIds = JsonLists.encode(ids), confidence = confidence, reason = reason)
+            } ?: return@run null
+            val stale = transactions.getByLinkGroup(link.id).map { it.id }.filter { it !in ids }
+            transactions.setLinkGroup(stale, null)
+            if (link.status.isActive) transactions.setLinkGroup(ids, link.id)
+            link
+        }
 
     suspend fun confirm(id: String, byUid: String? = null): ReconciliationLink? = setStatus(id, LinkStatus.CONFIRMED, byUid)
     suspend fun reject(id: String, byUid: String? = null): ReconciliationLink? = setStatus(id, LinkStatus.REJECTED, byUid)
