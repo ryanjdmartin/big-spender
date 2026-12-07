@@ -29,12 +29,16 @@ class ImportRepository(
     suspend fun getStaged(batchId: String): List<StagedTransaction> = dao.getStaged(batchId)
     suspend fun getStagedById(id: String): StagedTransaction? = dao.getStagedById(id)
 
-    /** Creates a STAGED batch holding [staged] (their `batchId` is overwritten). Returns the batch. */
+    /**
+     * Creates a STAGED batch holding [staged] (their `batchId` is overwritten). Returns the batch.
+     * Rows are numbered in list order unless [keepSortOrder] says they already carry their order.
+     */
     suspend fun createBatch(
         sourceType: SourceType,
         sourceLabel: String,
         staged: List<StagedTransaction>,
         rawPayloadPath: String? = null,
+        keepSortOrder: Boolean = false,
     ): ImportBatch = tx.run {
         val batch = ImportBatch(
             sourceType = sourceType,
@@ -43,7 +47,7 @@ class ImportRepository(
             rawPayloadPath = rawPayloadPath,
         )
         dao.upsertBatch(batch)
-        dao.upsertStaged(staged.mapIndexed { i, s -> s.copy(batchId = batch.id, sortOrder = i) })
+        dao.upsertStaged(staged.mapIndexed { i, s -> s.copy(batchId = batch.id, sortOrder = if (keepSortOrder) s.sortOrder else i) })
         batch
     }
 

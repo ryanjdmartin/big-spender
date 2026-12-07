@@ -32,6 +32,8 @@ object ExclusionMatcher {
     /**
      * Plans a re-run of [rules] over [transactions]:
      *  - a row excluded by hand (`excluded` with a null rule id) is never touched;
+     *  - a row the user re-included by hand (`exclusionOverridden`) is never excluded; should a
+     *    merge with the other phone have left it excluded by a rule anyway, it is re-included;
      *  - a row excluded by a rule that no longer matches (deleted, disabled, edited) is re-included,
      *    or handed to another rule that does match;
      *  - a row that is not excluded and matches a rule becomes excluded by it.
@@ -43,6 +45,10 @@ object ExclusionMatcher {
         for (t in transactions) {
             if (t.deleted) continue
             if (t.excluded && t.excludedByRuleId == null) continue
+            if (t.exclusionOverridden) {
+                if (t.excluded) changes += Change.Include(t.id)
+                continue
+            }
             val current = t.excludedByRuleId?.let(byId::get)
             if (t.excluded && current != null && applies(current, t.rawDescription, t.accountId)) continue
             val match = firstMatch(live, t.rawDescription, t.accountId)

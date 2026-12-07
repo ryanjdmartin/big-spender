@@ -27,7 +27,8 @@ data class ExclusionProposal(
 /**
  * Exclusion rules over stored transactions. Rule-made exclusions carry `excludedByRuleId` and
  * follow their rule (edit, disable, delete); exclusions made by hand have no rule id and are
- * never changed here.
+ * never changed here. A row the user re-included by hand although a rule matches it carries
+ * `exclusionOverridden` and is never excluded by a rule run, on this phone or the partner's.
  */
 class ExclusionService(
     private val rules: ExclusionRuleRepository,
@@ -89,7 +90,7 @@ class ExclusionService(
     suspend fun preview(rule: ExclusionRule): List<Transaction> {
         val candidate = rule.copy(enabled = true, deleted = false)
         return transactions.query(TransactionFilter(excluded = false, limit = Int.MAX_VALUE))
-            .filter { ExclusionMatcher.applies(candidate, it.rawDescription, it.accountId) }
+            .filter { !it.exclusionOverridden && ExclusionMatcher.applies(candidate, it.rawDescription, it.accountId) }
     }
 
     /**
@@ -102,7 +103,29 @@ class ExclusionService(
         return ExclusionProposal(rule, preview(rule))
     }
 
-    /** Excludes / re-includes one transaction by hand (no rule id, so rule changes never touch it). */
-    suspend fun setManuallyExcluded(transactionId: String, excluded: Boolean): Transaction? =
-        transactions.setExcluded(transactionId, excluded, ruleId = null)
+    /**
+     * Excludes / re-includes one transaction by hand (no rule id, so rule changes never touch it).
+     * Re-including a row that a rule excluded, or that a live rule matches, also records the
+     * override (`Transaction.exclusionOverridden`), so the next rule run does not exclude it again.
+     * [followRules] undoes that.
+     */
+    suspend fun setManuallyExcluded(transactionId: String, excluded: Boolean): Transaction? = tx.run {
+        if (excluded) return@run transactions.setExcluded(transactionId, true, ruleId = null)
+        val current = transactions.get(transactionId) ?: return@run null
+        val overrides = current.exclusionOverridden || current.excludedByRuleId != null ||
+            ExclusionMatcher.firstMatch(rules.getEnabled(), current.rawDescription, current.accountId) != null
+        transactions.setExcluded(transactionId, false, overrideRules = overrides)
+    }
+
+    /**
+     * Drops a manual re-include: the exclusion rules decide about the transaction again (it is
+     * excluded straight away if one matches). Returns the row as it is afterwards.
+     */
+    suspend fun followRules(transactionId: String): Transaction? = tx.run {
+        val current = transactions.get(transactionId) ?: return@run null
+        if (!current.exclusionOverridden) return@run current
+        val rule = ExclusionMatcher.firstMatch(rules.getEnabled(), current.rawDescription, current.accountId)
+        if (rule != null) transactions.setExcluded(transactionId, true, rule.id)
+        else transactions.setExcluded(transactionId, false, overrideRules = false)
+    }
 }

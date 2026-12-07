@@ -32,6 +32,18 @@ class ExclusionMatcherTest {
     }
 
     @Test
+    fun `a row the user re-included is never excluded by a re-run`() {
+        val kept = tx("a", "MONTHLY ACCOUNT FEE").copy(exclusionOverridden = true)
+        assertTrue(ExclusionMatcher.plan(listOf(fee), listOf(kept)).isEmpty())
+        // A merge with the other phone left it excluded by the rule and overridden: the override wins.
+        val mixed = tx("b", "MONTHLY ACCOUNT FEE", excluded = true, ruleId = "fee").copy(exclusionOverridden = true)
+        assertEquals(listOf(ExclusionMatcher.Change.Include("b")), ExclusionMatcher.plan(listOf(fee), listOf(mixed)))
+        // Excluded by hand is the user's later word and stays.
+        val byHand = tx("c", "MONTHLY ACCOUNT FEE", excluded = true).copy(exclusionOverridden = true)
+        assertTrue(ExclusionMatcher.plan(listOf(fee), listOf(byHand)).isEmpty())
+    }
+
+    @Test
     fun `re-running excludes new matches and leaves everything else alone`() {
         val rows = listOf(
             tx("a", "MONTHLY ACCOUNT FEE"),

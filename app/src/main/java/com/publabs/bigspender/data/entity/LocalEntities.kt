@@ -53,8 +53,21 @@ data class StagedTransaction(
     /** Whether commit should write this row. Likely duplicates start unchecked. */
     val include: Boolean = true,
     val note: String? = null,
+    /**
+     * Position in review. For an import of several documents it also says which document the row
+     * came from: `document index * DOCUMENT_STRIDE + position in the document` (see the import
+     * pipeline), which is what lets duplicates between documents be recomputed after an edit.
+     */
     val sortOrder: Int = 0,
-)
+) {
+    /** Which document (screenshot, page) of the import the row came from; 0 for a single-document import. */
+    val documentIndex: Int get() = sortOrder / DOCUMENT_STRIDE
+
+    companion object {
+        /** More rows than one document can hold. */
+        const val DOCUMENT_STRIDE = 100_000
+    }
+}
 
 /** Raw bank notification, kept so the notification parsers can be tuned against real text. */
 @Entity(tableName = "captured_notifications", indices = [Index("postedAt"), Index("packageName")])

@@ -5,6 +5,8 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.publabs.bigspender.data.dao.AccountDao
 import com.publabs.bigspender.data.dao.CapturedNotificationDao
 import com.publabs.bigspender.data.dao.CategoryDao
@@ -55,7 +57,7 @@ import com.publabs.bigspender.data.entity.TransactionSplit
         CapturedNotification::class,
         ChatMessage::class,
     ],
-    version = 1,
+    version = AppDatabase.VERSION,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -77,9 +79,21 @@ abstract class AppDatabase : RoomDatabase() {
 
     companion object {
         const val NAME = "bigspender.db"
+        const val VERSION = 2
+
+        /** 2: `transactions.exclusionOverridden` (a manual re-include that exclusion rules respect). */
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `transactions` ADD COLUMN `exclusionOverridden` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2)
 
         fun create(context: Context): AppDatabase =
-            Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, NAME).build()
+            Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, NAME)
+                .addMigrations(*MIGRATIONS)
+                .build()
 
         /** For tests. */
         fun inMemory(context: Context): AppDatabase =

@@ -8,7 +8,9 @@ import com.publabs.bigspender.data.model.Direction
 import com.publabs.bigspender.data.model.LinkStatus
 import com.publabs.bigspender.data.model.LinkType
 import com.publabs.bigspender.data.model.MappingSource
+import com.publabs.bigspender.domain.exclude.ExclusionRunResult
 import com.publabs.bigspender.domain.reconcile.ReconciliationConfig
+import com.publabs.bigspender.domain.sync.FieldClocks
 import com.publabs.bigspender.domain.report.DateRange
 import com.publabs.bigspender.domain.report.EntryKind
 import com.publabs.bigspender.domain.report.Summary
@@ -19,6 +21,8 @@ import java.time.LocalDate
 import java.time.YearMonth
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -172,6 +176,72 @@ class DomainServicesTest {
     }
 
     // ---- exclusions --------------------------------------------------------------------------
+
+    @Test
+    fun `a manual re-include sticks through rule runs until the user hands it back to the rules`() = runBlocking<Unit> {
+        val fee1 = t.put("MONTHLY ACCOUNT FEE", 1_695, "2026-02-28", t.td)
+        val fee2 = t.put("MONTHLY ACCOUNT FEE", 1_695, "2026-03-31", t.td)
+        val rule = t.app.exclusions.proposeFor(fee1.id)!!.rule
+        assertEquals(2, t.app.exclusions.saveRule(rule).excluded)
+
+        // The user wants the March fee in the totals after all.
+        val back = t.app.exclusions.setManuallyExcluded(fee2.id, false)!!
+        assertFalse(back.excluded)
+        assertNull(back.excludedByRuleId)
+        assertTrue(back.exclusionOverridden)
+
+        // No rule run excludes it again: a plain re-run, an edit of the rule, off and on, a second rule.
+        assertEquals(ExclusionRunResult(0, 0), t.app.exclusions.reapplyAll())
+        t.app.exclusions.saveRule(rule.copy(note = "edited"))
+        t.app.exclusions.setRuleEnabled(rule.id, false)
+        t.app.exclusions.setRuleEnabled(rule.id, true)
+        t.app.exclusions.saveRule(ExclusionRule(pattern = "account fee"))
+        assertFalse(t.app.transactions.get(fee2.id)!!.excluded)
+        assertTrue(t.app.transactions.get(fee1.id)!!.excluded)
+        assertEquals(1_695, summary().expenseCents)
+        // It is not offered as a match of a new rule either.
+        assertTrue(t.app.exclusions.preview(ExclusionRule(pattern = "monthly")).none { it.id == fee2.id })
+
+        // Excluding it by hand is still possible and clears the override.
+        val out = t.app.exclusions.setManuallyExcluded(fee2.id, true)!!
+        assertTrue(out.excluded)
+        assertFalse(out.exclusionOverridden)
+        // Re-including a hand-excluded row that a live rule matches records the override too.
+        assertTrue(t.app.exclusions.setManuallyExcluded(fee2.id, false)!!.exclusionOverridden)
+        assertEquals(ExclusionRunResult(0, 0), t.app.exclusions.reapplyAll())
+
+        // "Follow the rules again" hands it back: the matching rule excludes it at once.
+        val followed = t.app.exclusions.followRules(fee2.id)!!
+        assertTrue(followed.excluded)
+        assertFalse(followed.exclusionOverridden)
+        assertNotNull(followed.excludedByRuleId)
+
+        // A row no rule matches gets no override from a plain undo of a manual exclusion.
+        val grocer = t.put("EXAMPLE GROCER", 4_210, "2026-03-02")
+        t.app.exclusions.setManuallyExcluded(grocer.id, true)
+        assertFalse(t.app.exclusions.setManuallyExcluded(grocer.id, false)!!.exclusionOverridden)
+        assertEquals(1, t.app.exclusions.saveRule(ExclusionRule(pattern = "example grocer")).excluded)
+    }
+
+    @Test
+    fun `the exclusion override travels in the sync document and merges like any field`() = runBlocking<Unit> {
+        val row = t.put("MONTHLY ACCOUNT FEE", 1_695, "2026-03-31", t.td)
+        val codec = t.app.transactions.codec
+        // A document from before the field existed decodes with the default.
+        val old = JsonObject(codec.encode(row) - "exclusionOverridden")
+        assertFalse(codec.decode(old).exclusionOverridden)
+
+        val overridden = t.app.transactions.setExcluded(row.id, false, overrideRules = true)!!
+        val wire = codec.encode(overridden)
+        assertEquals(JsonPrimitive(true), wire["exclusionOverridden"])
+        assertTrue(codec.decode(wire).exclusionOverridden)
+        assertTrue("exclusionOverridden" in FieldClocks.parse(overridden.fieldClocks))
+
+        // The old document (no such field, older clocks) does not undo the override when it arrives.
+        val merged = t.app.transactions.applyRemoteJson(old)
+        assertTrue(merged.merged.exclusionOverridden)
+        assertTrue(merged.remoteNeedsUpdate)
+    }
 
     @Test
     fun `exclusion rules follow their rule and never touch manual exclusions`() = runBlocking<Unit> {

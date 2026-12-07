@@ -2,6 +2,7 @@
 
 package com.publabs.bigspender.data.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -131,6 +132,12 @@ data class Transaction(
     val excluded: Boolean = false,
     /** The ExclusionRule that excluded it, or null when excluded by hand. */
     val excludedByRuleId: String? = null,
+    /**
+     * The user put the row back into totals by hand although an exclusion rule matches it. While
+     * set, rule runs (on either phone) leave the row included. Cleared when it is excluded by hand.
+     */
+    @ColumnInfo(defaultValue = "0")
+    val exclusionOverridden: Boolean = false,
     /**
      * Secret gift: uid of the person hiding it. While set (and not yet revealed) the sync engine
      * keeps the row in that user's private collection, so it never reaches the partner's phone.

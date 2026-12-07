@@ -179,6 +179,41 @@ class ImportPipelineTest {
     }
 
     @Test
+    fun `editing a row recomputes the duplicates between screenshots`() = runBlocking<Unit> {
+        // The second screenshot repeats the cafe row, but its amount was misread (5.40 for 4.50).
+        val first = listOf(t.candidate("EXAMPLE GROCER", 4_210, "2026-03-01"), t.candidate("CORNER CAFE", 450, "2026-03-03"))
+        val second = listOf(t.candidate("CORNER CAFE", 540, "2026-03-03"), t.candidate("BOOK SHOP", 2_500, "2026-03-04"))
+        val batchId = pipeline.stageDocuments(listOf(first, second), SourceType.SCREENSHOT, "2 screenshots")
+        assertEquals(List(4) { StagedMatchKind.NEW }, kinds(batchId))
+        val staged = t.app.imports.getStaged(batchId)
+        assertEquals(listOf(0, 0, 1, 1), staged.map { it.documentIndex })
+        assertEquals(listOf("EXAMPLE GROCER", "CORNER CAFE", "CORNER CAFE", "BOOK SHOP"), staged.map { it.rawDescription })
+        val misread = staged[2]
+
+        // Fixing the amount makes it the repeat it is: flagged and unticked.
+        pipeline.editStaged(misread.id, amountCents = 450)
+        assertEquals(
+            listOf(StagedMatchKind.NEW, StagedMatchKind.NEW, StagedMatchKind.IN_BATCH_DUPLICATE, StagedMatchKind.NEW),
+            kinds(batchId),
+        )
+        assertFalse(t.app.imports.getStagedById(misread.id)!!.include)
+
+        // An unrelated edit leaves the flag, and a tick the user removed elsewhere, alone.
+        pipeline.setStagedInclude(staged[3].id, false)
+        pipeline.editStaged(staged[0].id, date = LocalDate.parse("2026-03-02"))
+        assertEquals(StagedMatchKind.IN_BATCH_DUPLICATE, kinds(batchId)[2])
+        assertEquals(listOf(true, true, false, false), t.app.imports.getStaged(batchId).map { it.include })
+
+        // Editing the earlier row away from it ends the repeat: the row is new and ticked again.
+        pipeline.editStaged(staged[1].id, rawDescription = "HARDWARE STORE", amountCents = 1_999)
+        assertEquals(List(4) { StagedMatchKind.NEW }, kinds(batchId))
+        assertEquals(listOf(true, true, true, false), t.app.imports.getStaged(batchId).map { it.include })
+
+        pipeline.setStagedInclude(staged[3].id, true)
+        assertEquals(4, pipeline.commit(batchId).insertedIds.size)
+    }
+
+    @Test
     fun `ticking a flagged duplicate means it is not one`() = runBlocking<Unit> {
         t.put("CORNER CAFE", 450, "2026-03-03")
         val batchId = pipeline.stage(listOf(t.candidate("CORNER CAFE", 450, "2026-03-03")), SourceType.SCREENSHOT, "s")

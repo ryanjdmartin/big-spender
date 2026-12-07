@@ -91,11 +91,13 @@ class DefaultImportPipeline(
         val allAccounts = accounts.getAll()
         val knownIds = accounts.getAll(includeArchived = true).mapTo(HashSet()) { it.id }
         val hinted = AccountResolver.resolve(documentAccountHint, allAccounts)?.id
-        val stagedDocs = documents.map { document ->
-            document.map { c ->
+        val stagedDocs = documents.mapIndexed { documentIndex, document ->
+            document.mapIndexed { position, c ->
                 val merchant = MerchantNormalizer.normalize(c.rawDescription)
                 StagedTransaction(
                     batchId = "",
+                    // Keeps the row's document, so refresh() can redo the between-documents comparison.
+                    sortOrder = documentIndex * StagedTransaction.DOCUMENT_STRIDE + position,
                     accountId = c.accountId?.takeIf { it in knownIds }
                         ?: AccountResolver.resolve(c.accountHint, allAccounts)?.id
                         ?: hinted
@@ -122,7 +124,33 @@ class DefaultImportPipeline(
             }
         }
         rows = matchAgainstDatabase(rows, resetInclude = true)
-        return imports.createBatch(sourceType, label, rows, rawPayloadPath).id
+        return imports.createBatch(sourceType, label, rows, rawPayloadPath, keepSortOrder = true).id
+    }
+
+    /**
+     * Redoes the between-documents comparison of [stageDocuments] for rows that were edited.
+     * A row that now repeats one from an earlier document is flagged (and unticked); a flagged row
+     * that no longer repeats anything is opened up for the database comparison again. Rows that
+     * stay flagged keep the user's tick; a match the user confirmed by hand is left alone.
+     */
+    private fun matchAcrossDocuments(rows: List<StagedTransaction>): List<StagedTransaction> {
+        val documents = rows.groupBy { it.documentIndex }.toSortedMap().values.toList()
+        if (documents.size < 2) return rows
+        val inBatch = DuplicateMatcher.acrossDocuments(documents.map { doc -> doc.map { it.toDedupeItem() } })
+        return rows.map { row ->
+            val match = inBatch[row.id]
+            val wasFlagged = isInBatchDuplicate(row)
+            when {
+                isUserConfirmedMatch(row) -> row
+                match != null -> row.copy(
+                    duplicateOfTransactionId = null,
+                    duplicateScore = match.score,
+                    include = if (wasFlagged) row.include else false,
+                )
+                wasFlagged -> row.copy(duplicateScore = null)
+                else -> row
+            }
+        }
     }
 
     /**
@@ -130,13 +158,14 @@ class DefaultImportPipeline(
      * provisional (notification / pending) rows to merge into, then with ordinary rows for
      * duplicates. One stored row is claimed by at most one staged row.
      */
-    private suspend fun matchAgainstDatabase(rows: List<StagedTransaction>, resetInclude: Boolean): List<StagedTransaction> {
+    private suspend fun matchAgainstDatabase(
+        rows: List<StagedTransaction>,
+        resetInclude: Boolean,
+        /** What each row was before this pass; worked out from [rows] when not given. */
+        previousKinds: Map<String, StagedMatchKind>? = null,
+    ): List<StagedTransaction> {
         val open = rows.filter { !isInBatchDuplicate(it) && !isUserConfirmedMatch(it) && it.accountId != null }
-        val previous = HashMap<String, StagedMatchKind>()
-        if (!resetInclude) {
-            val matched = transactions.getByIds(rows.mapNotNull { it.duplicateOfTransactionId }).associateBy { it.id }
-            rows.forEach { previous[it.id] = StagedMatch.kindOf(it, it.duplicateOfTransactionId?.let(matched::get)) }
-        }
+        val previous = previousKinds ?: if (resetInclude) emptyMap() else kindsOf(rows)
         val matches = HashMap<String, Pair<Transaction, Float>>()
         if (open.isNotEmpty()) {
             val from = open.minOf { it.date }.minusDays(DuplicateScorer.DATE_WINDOW_DAYS + 1)
@@ -174,6 +203,11 @@ class DefaultImportPipeline(
         }
     }
 
+    private suspend fun kindsOf(rows: List<StagedTransaction>): Map<String, StagedMatchKind> {
+        val matched = transactions.getByIds(rows.mapNotNull { it.duplicateOfTransactionId }).associateBy { it.id }
+        return rows.associate { it.id to StagedMatch.kindOf(it, it.duplicateOfTransactionId?.let(matched::get)) }
+    }
+
     private fun isInBatchDuplicate(row: StagedTransaction) =
         row.duplicateOfTransactionId == null && row.duplicateScore != null
 
@@ -185,13 +219,15 @@ class DefaultImportPipeline(
      * batch after an edit. The edit helpers below call it; category picks made in review survive.
      */
     suspend fun refresh(batchId: String) {
-        val rows = imports.getStaged(batchId).map { row ->
+        val stored = imports.getStaged(batchId)
+        if (stored.isEmpty()) return
+        val before = kindsOf(stored)
+        val rows = stored.map { row ->
             val merchant = MerchantNormalizer.normalize(row.rawDescription)
             row.copy(merchant = merchant.display, normalizedMerchant = merchant.key)
         }
-        if (rows.isEmpty()) return
-        val suggested = categorization.suggestForStaged(rows)
-        imports.upsertStaged(matchAgainstDatabase(suggested, resetInclude = false))
+        val suggested = matchAcrossDocuments(categorization.suggestForStaged(rows))
+        imports.upsertStaged(matchAgainstDatabase(suggested, resetInclude = false, previousKinds = before))
     }
 
     /** Asks Claude for the rows without a suggestion. Returns how many rows received one. */
@@ -449,7 +485,7 @@ class DefaultImportPipeline(
     ): Transaction? {
         val updated = transactions.update(existing.id) { current ->
             val takeCategory = current.subcategoryId == null && category != null
-            val takeExclusion = !current.excluded && rule != null
+            val takeExclusion = !current.excluded && rule != null && !current.exclusionOverridden
             current.copy(
                 accountId = row.accountId ?: current.accountId,
                 date = row.date,
@@ -463,7 +499,7 @@ class DefaultImportPipeline(
                 categorySource = if (takeCategory) category!!.source else current.categorySource,
                 categoryConfidence = if (takeCategory) category!!.confidence else current.categoryConfidence,
                 note = current.note ?: row.note,
-                excluded = current.excluded || rule != null,
+                excluded = current.excluded || takeExclusion,
                 excludedByRuleId = if (takeExclusion) rule!!.id else current.excludedByRuleId,
                 provisional = row.provisional,
                 sourceType = batch.sourceType,

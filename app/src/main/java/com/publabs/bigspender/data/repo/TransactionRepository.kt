@@ -9,6 +9,7 @@ import com.publabs.bigspender.data.model.Direction
 import com.publabs.bigspender.data.model.MappingSource
 import com.publabs.bigspender.data.model.ReportRow
 import com.publabs.bigspender.data.model.TransactionFilter
+import com.publabs.bigspender.domain.sync.ApplyResult
 import com.publabs.bigspender.domain.sync.HlcClock
 import java.time.LocalDate
 import kotlinx.coroutines.flow.Flow
@@ -192,9 +193,23 @@ class TransactionRepository(
     fun observeSplits(transactionId: String): Flow<List<TransactionSplit>> = splits.observeForTransaction(transactionId)
     suspend fun getSplits(transactionId: String): List<TransactionSplit> = splits.getForTransaction(transactionId)
 
-    /** Excludes / re-includes a transaction; [ruleId] records the ExclusionRule responsible, if any. */
-    suspend fun setExcluded(id: String, excluded: Boolean, ruleId: String? = null): Transaction? =
-        update(id) { it.copy(excluded = excluded, excludedByRuleId = if (excluded) ruleId else null) }
+    /**
+     * Excludes / re-includes a transaction; [ruleId] records the ExclusionRule responsible, if any.
+     * [overrideRules] sets or clears `exclusionOverridden` on a re-include (null leaves it as it
+     * is); excluding always clears it. Screens should go through `ExclusionService`.
+     */
+    suspend fun setExcluded(
+        id: String,
+        excluded: Boolean,
+        ruleId: String? = null,
+        overrideRules: Boolean? = null,
+    ): Transaction? = update(id) {
+        it.copy(
+            excluded = excluded,
+            excludedByRuleId = if (excluded) ruleId else null,
+            exclusionOverridden = if (excluded) false else overrideRules ?: it.exclusionOverridden,
+        )
+    }
 
     /** Marks a transaction as a secret gift owned by [ownerUid], optionally auto-revealing on [revealDate]. */
     suspend fun markSecret(id: String, ownerUid: String, revealDate: LocalDate? = null): Transaction? =
@@ -218,6 +233,27 @@ class TransactionRepository(
      */
     suspend fun setLinkGroup(ids: Collection<String>, linkGroupId: String?): List<Transaction> = tx.run {
         ids.mapNotNull { id -> update(id) { it.copy(linkGroupId = linkGroupId) } }
+    }
+
+    // ---- sync ----------------------------------------------------------------------------------
+
+    override suspend fun applyRemote(remote: Transaction): ApplyResult<Transaction> =
+        tx.run { settleExclusionOverride(super.applyRemote(remote)) }
+
+    override suspend fun applyRemote(remotes: List<Transaction>): List<ApplyResult<Transaction>> =
+        if (remotes.isEmpty()) emptyList() else tx.run { super.applyRemote(remotes).map { settleExclusionOverride(it) } }
+
+    /**
+     * Fields merge one by one, so a manual re-include on one phone (`exclusionOverridden`) and a
+     * rule run on the other that excluded the row later can meet as "excluded by a rule, and
+     * overridden". The override is the user's decision and wins: the row is re-included here and
+     * the correction is pushed. Both phones make the same correction, so they agree.
+     */
+    private suspend fun settleExclusionOverride(result: ApplyResult<Transaction>): ApplyResult<Transaction> {
+        val row = result.merged
+        if (row.deleted || !row.exclusionOverridden || !row.excluded || row.excludedByRuleId == null) return result
+        val fixed = update(row.id) { it.copy(excluded = false, excludedByRuleId = null) } ?: return result
+        return ApplyResult(fixed, localChanged = true, remoteNeedsUpdate = true)
     }
 
     /** Tombstones the transaction and its splits. */
