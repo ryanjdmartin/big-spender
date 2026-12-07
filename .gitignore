@@ -13,3 +13,4 @@ captures/
 google-services.json
 *.apk
 *.aab
+.firebaserc

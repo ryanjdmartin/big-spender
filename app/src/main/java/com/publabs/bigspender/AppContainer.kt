@@ -22,7 +22,10 @@ import com.publabs.bigspender.data.seed.Seeder
 import com.publabs.bigspender.domain.sync.HlcClock
 import com.publabs.bigspender.domain.sync.SyncStore
 import com.publabs.bigspender.sync.AuthRepository
+import com.publabs.bigspender.sync.FirebaseSync
+import com.publabs.bigspender.sync.HouseholdRepository
 import com.publabs.bigspender.sync.LocalAuthRepository
+import com.publabs.bigspender.sync.LocalHouseholdRepository
 import com.publabs.bigspender.sync.NoOpSyncEngine
 import com.publabs.bigspender.sync.SyncEngine
 import java.util.UUID
@@ -96,7 +99,15 @@ class AppContainer(
 
     var auth: AuthRepository = LocalAuthRepository()
     var syncEngine: SyncEngine = NoOpSyncEngine()
-    var ai: AiServices = AiServices.notConfigured()
+
+    /** Household membership (create / join with code / leave); sync runs while it is Active. */
+    var household: HouseholdRepository = LocalHouseholdRepository()
+    var ai: AiServices = com.publabs.bigspender.ai.ClaudeAiServices.create(appContext, this)
+
+    init {
+        // Swaps in Firebase auth, household and the Firestore sync engine (see sync/FirebaseSync.kt).
+        if (firebaseConfigured) FirebaseSync.install(this, appContext)
+    }
 
     private fun loadOrCreateNodeId(context: Context): String {
         val prefs = context.getSharedPreferences(PREFS_DEVICE, Context.MODE_PRIVATE)

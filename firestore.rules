@@ -1,0 +1,156 @@
+rules_version = '2';
+
+// Security rules for Big Spender. Deploy by pasting this file into
+// Firebase console > Firestore Database > Rules > Publish (see README "Firebase setup"),
+// or with `firebase deploy --only firestore:rules`.
+//
+// Layout
+//   users/{uid}                                   { householdId }
+//   invites/{code}                                { householdId, createdBy, expiresAt }
+//   households/{hid}                              { members: [uid], memberNames, createdAt,
+//                                                   inviteCode, inviteExpiresAt, lastJoin }
+//   households/{hid}/{collection}/{id}            shared rows (one collection per synced table)
+//   households/{hid}/private/{uid}/{collection}/{id}   secret gifts, visible to {uid} only
+//
+// Anything not matched below is denied.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    // Keep in step with MAX_HOUSEHOLD_MEMBERS in sync/HouseholdRepository.kt.
+    function maxMembers() {
+      return 2;
+    }
+
+    function isMember(hid) {
+      return signedIn()
+        && request.auth.uid in get(/databases/$(database)/documents/households/$(hid)).data.members;
+    }
+
+    // Membership as it will be once the current batch has been applied ("create household"
+    // writes the household and its first invite together).
+    function isMemberAfter(hid) {
+      return signedIn()
+        && request.auth.uid in getAfter(/databases/$(database)/documents/households/$(hid)).data.members;
+    }
+
+    // ---- users -------------------------------------------------------------------------------
+
+    match /users/{userId} {
+      allow read, write: if signedIn() && request.auth.uid == userId;
+    }
+
+    // ---- invites -----------------------------------------------------------------------------
+    // The document id is the code. Anyone signed in may look up one code they already know
+    // (get); nobody may list codes. Only a member can create an invite for their household.
+
+    match /invites/{code} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['householdId', 'createdBy', 'expiresAt'])
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.expiresAt is timestamp
+        && request.resource.data.expiresAt > request.time
+        && isMemberAfter(request.resource.data.householdId);
+      allow update: if false;
+      // (Deleting a code that is already gone is a no-op, allowed so cleanup batches do not fail.)
+      allow delete: if signedIn() && (resource == null || isMember(resource.data.householdId));
+    }
+
+    // ---- households --------------------------------------------------------------------------
+    //
+    // How joining works without letting anyone edit membership freely:
+    //
+    //  * A household document is readable by its members only. An outsider cannot learn a
+    //    household id except from an invite, and cannot list invites.
+    //  * A MEMBER may update the household, but the members list must stay the same or lose
+    //    exactly the caller (leaving). So a member can never add anyone, and can never remove
+    //    the other person.
+    //  * A NON-MEMBER may update it in exactly one way (joinUpdate): append their own uid, add
+    //    their own display name, and record `lastJoin: {uid, code}`. That is accepted only when
+    //      - the household has fewer than maxMembers() members,
+    //      - `lastJoin.code` equals the household's current `inviteCode` (so the caller really
+    //        holds the code; knowing the household id is not enough), and
+    //      - invites/{code} exists, points at this household and has not expired.
+    //    Nothing else in the document may change in that write.
+    //  * Creating a household is only allowed with the caller as its single member.
+
+    match /households/{hid} {
+      allow get, list: if signedIn() && request.auth.uid in resource.data.members;
+
+      allow create: if signedIn()
+        && request.resource.data.members == [request.auth.uid];
+
+      allow update: if signedIn() && (memberUpdate() || joinUpdate());
+
+      allow delete: if false;
+
+      function memberUpdate() {
+        return request.auth.uid in resource.data.members
+          && (request.resource.data.members == resource.data.members
+              || request.resource.data.members == resource.data.members.removeAll([request.auth.uid]));
+      }
+
+      function joinUpdate() {
+        let code = request.resource.data.lastJoin.code;
+        let invite = get(/databases/$(database)/documents/invites/$(code)).data;
+        return !(request.auth.uid in resource.data.members)
+          && resource.data.members.size() < maxMembers()
+          && request.resource.data.members == resource.data.members.concat([request.auth.uid])
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['members', 'memberNames', 'lastJoin'])
+          && request.resource.data.memberNames.diff(resource.data.memberNames).affectedKeys()
+               .hasOnly([request.auth.uid])
+          && request.resource.data.lastJoin.uid == request.auth.uid
+          && code is string
+          && code == resource.data.inviteCode
+          && invite.householdId == hid
+          && invite.expiresAt > request.time;
+      }
+    }
+
+    // ---- shared rows -------------------------------------------------------------------------
+    // Every member reads and writes the household's rows. Documents are never deleted (deletes
+    // are tombstone fields), and a document's `id` field must match its path.
+    //
+    // Secret gifts (transactions and their splits): a shared document may only mention
+    // `secretOwnerUid` as a bare stub written by that owner, never together with the row's
+    // details, and nobody but the owner may write over such a stub. So even a buggy or
+    // tampered client cannot put a secret row where the partner can read it, and the partner
+    // cannot replace the stub.
+
+    match /households/{hid}/{collection}/{docId} {
+      allow read: if collection != 'private' && isMember(hid);
+
+      allow create, update: if collection != 'private'
+        && isMember(hid)
+        && request.resource.data.id == docId
+        && (!(collection in ['transactions', 'transaction_splits']) || secretSafe());
+
+      allow delete: if false;
+
+      function secretSafe() {
+        return (resource == null
+                || resource.data.get('secretOwnerUid', null) == null
+                || resource.data.secretOwnerUid == request.auth.uid)
+          && (request.resource.data.get('secretOwnerUid', null) == null
+              || (request.resource.data.secretOwnerUid == request.auth.uid
+                  && request.resource.data.secretStub == true
+                  && request.resource.data.keys().hasOnly(
+                       ['id', 'secretStub', 'secretOwnerUid', 'updatedAt', '_serverTime', '_node'])));
+      }
+    }
+
+    // ---- private rows (secret gifts) ---------------------------------------------------------
+    // Only the user named in the path, and only while they belong to the household.
+
+    match /households/{hid}/private/{userId}/{collection}/{docId} {
+      allow read, write: if signedIn() && request.auth.uid == userId && isMember(hid);
+    }
+  }
+}

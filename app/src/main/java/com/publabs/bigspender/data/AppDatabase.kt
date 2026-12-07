@@ -16,6 +16,7 @@ import com.publabs.bigspender.data.dao.ImportDao
 import com.publabs.bigspender.data.dao.MerchantMappingDao
 import com.publabs.bigspender.data.dao.ReconciliationLinkDao
 import com.publabs.bigspender.data.dao.SubcategoryDao
+import com.publabs.bigspender.data.dao.SyncMaintenanceDao
 import com.publabs.bigspender.data.dao.TransactionDao
 import com.publabs.bigspender.data.dao.TransactionSplitDao
 import com.publabs.bigspender.data.entity.Account
@@ -72,6 +73,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun importDao(): ImportDao
     abstract fun capturedNotificationDao(): CapturedNotificationDao
     abstract fun chatDao(): ChatDao
+    abstract fun syncMaintenanceDao(): SyncMaintenanceDao
 
     companion object {
         const val NAME = "bigspender.db"
