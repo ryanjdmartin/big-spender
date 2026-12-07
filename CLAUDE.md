@@ -65,6 +65,17 @@ The thing that killed previous attempts was data entry, so every design choice f
   entity properties a default value so older documents still decode.
 - Services that later work replaces (`auth`, `syncEngine`, `ai`) are `var`s on `AppContainer` with local-only defaults.
 
+## Claude API rules (`ai/`)
+
+- Everything goes through `ClaudeClient` (API version `2026-10-21`); features never build HTTP themselves. Models come from
+  settings: fast (`claude-haiku-5-5`) for categorisation, smart (`claude-opus-5-5`) for everything else.
+- Current models reject `temperature`/`top_p`, thinking budgets and forced `tool_choice`. Single-shot features get JSON via
+  `output_config.format` (`Schema` helper); set `effort` explicitly; read content blocks by type (thinking blocks come first).
+- The model reads and judges; code does the arithmetic. Amounts cross the API as printed text and are parsed to cents in
+  code; ids cross as short codes (S1, M1, R1). Chat figures come only from `SpendingToolbox` results.
+- Keep prompt prefixes stable (instructions, category list, tool list) and put dates and per-request data after the cache
+  marker. Tests use `FakeClaudeApi` (an OkHttp interceptor with Messages API fixtures); no real key in tests.
+
 ## Conventions
 
 - No personal financial data in the repo beyond the category/budget seed. Tests use made-up transactions.
