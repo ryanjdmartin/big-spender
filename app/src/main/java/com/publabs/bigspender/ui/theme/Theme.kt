@@ -8,8 +8,12 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import com.publabs.bigspender.ui.components.charts.DarkChartColors
+import com.publabs.bigspender.ui.components.charts.LightChartColors
+import com.publabs.bigspender.ui.components.charts.LocalChartColors
 
 // Fallback palette for Android 10/11, which have no dynamic colour.
 private val LightColors = lightColorScheme(
@@ -38,5 +42,8 @@ fun BigSpenderTheme(
         darkTheme -> DarkColors
         else -> LightColors
     }
-    MaterialTheme(colorScheme = colorScheme, content = content)
+    // Charts have their own palette (validated per mode), switched together with the theme.
+    CompositionLocalProvider(LocalChartColors provides if (darkTheme) DarkChartColors else LightChartColors) {
+        MaterialTheme(colorScheme = colorScheme, content = content)
+    }
 }

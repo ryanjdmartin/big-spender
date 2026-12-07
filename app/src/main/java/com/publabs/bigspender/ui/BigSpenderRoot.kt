@@ -1,5 +1,7 @@
 package com.publabs.bigspender.ui
 
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
@@ -103,7 +105,10 @@ fun BigSpenderRoot() {
         NavHost(
             navController = navController,
             startDestination = Routes.OVERVIEW,
-            modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding()),
+            // The bottom bar's space is consumed here, so screens' own Scaffolds do not add it again.
+            modifier = Modifier
+                .padding(bottom = innerPadding.calculateBottomPadding())
+                .consumeWindowInsets(PaddingValues(bottom = innerPadding.calculateBottomPadding())),
         ) {
             overviewGraph(navController)
             transactionsGraph(navController)
