@@ -45,6 +45,7 @@ internal object Schema {
     fun string(description: String? = null): JsonObject = primitive("string", description)
     fun boolean(description: String? = null): JsonObject = primitive("boolean", description)
     fun number(description: String? = null): JsonObject = primitive("number", description)
+    fun integer(description: String? = null): JsonObject = primitive("integer", description)
 
     fun enumOf(description: String?, vararg values: String): JsonObject = buildJsonObject {
         put("type", "string")

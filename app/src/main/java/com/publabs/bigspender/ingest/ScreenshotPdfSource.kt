@@ -30,12 +30,28 @@ class ScreenshotPdfSource(
         require(documents.isNotEmpty()) { "Nothing to read" }
         val unsupported = documents.firstOrNull { !accepts(it.mimeType) }
         require(unsupported == null) { "Unsupported file type: ${unsupported?.mimeType}" }
-        val context = accounts.getAll().map {
-            AccountContext(it.id, it.name, it.institution.name, it.type.name, it.last4)
-        }
+        val context = accountContext()
         val inputs = documents.map { DocumentInput(it.bytes, it.mimeType, it.fileName) }
         val result: ExtractionResult =
             if (inputs.size == 1) extractor().extract(inputs.single(), context) else extractor().extractAll(inputs, context)
+        return result.toSourceResult()
+    }
+
+    /**
+     * Text copied from a bank's website. Long texts are read in parts; [onProgress] reports how
+     * many are done. Rows come back in the order of the text with repeats already settled.
+     */
+    suspend fun readText(text: String, onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }): SourceResult {
+        require(text.isNotBlank()) { "Nothing to read" }
+        return extractor().extractText(text, accountContext(), onProgress = onProgress).toSourceResult()
+    }
+
+    private suspend fun accountContext(): List<AccountContext> = accounts.getAll().map {
+        AccountContext(it.id, it.name, it.institution.name, it.type.name, it.last4)
+    }
+
+    private fun ExtractionResult.toSourceResult(): SourceResult {
+        val result = this
         return SourceResult(
             candidates = result.candidates.map { c ->
                 c.copy(accountId = c.accountId ?: result.accountId, accountHint = c.accountHint ?: result.accountHint)

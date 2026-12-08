@@ -35,6 +35,13 @@ internal class FakeClaudeApi : Interceptor {
     private class Canned(val status: Int, val body: String, val headers: Map<String, String>, val contentType: String, val failure: IOException?)
 
     val requests = ArrayList<Recorded>()
+
+    /**
+     * Answers a request from its content instead of from the queue (used when requests run in
+     * parallel, so their order is not fixed): the returned text is streamed back as the answer.
+     * Return null to fall back to the queue.
+     */
+    var responder: ((Recorded) -> String?)? = null
     private val queue = ArrayDeque<Canned>()
 
     val http: OkHttpClient = OkHttpClient.Builder().addInterceptor(this).build()
@@ -73,7 +80,10 @@ internal class FakeClaudeApi : Interceptor {
         )
 
     /** The same answer as server-sent events, split into several text deltas. */
-    fun enqueueStream(text: String, stopReason: String = "end_turn", inputTokens: Int = 900, outputTokens: Int = 120) {
+    fun enqueueStream(text: String, stopReason: String = "end_turn", inputTokens: Int = 900, outputTokens: Int = 120) =
+        enqueue(sse(text, stopReason, inputTokens, outputTokens), contentType = "text/event-stream")
+
+    private fun sse(text: String, stopReason: String = "end_turn", inputTokens: Int = 900, outputTokens: Int = 120): String {
         val chunks = text.chunked(maxOf(1, text.length / 3))
         val events = buildList {
             add("message_start" to """{"type":"message_start","message":{"id":"msg_stream1","type":"message","role":"assistant","model":"claude-opus-5-5","content":[],"stop_reason":null,"usage":{"input_tokens":$inputTokens,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1}}}""")
@@ -94,15 +104,16 @@ internal class FakeClaudeApi : Interceptor {
             add("message_delta" to """{"type":"message_delta","delta":{"stop_reason":"$stopReason"},"usage":{"output_tokens":$outputTokens}}""")
             add("message_stop" to """{"type":"message_stop"}""")
         }
-        enqueue(events.joinToString("") { (name, data) -> "event: $name\ndata: $data\n\n" }, contentType = "text/event-stream")
+        return events.joinToString("") { (name, data) -> "event: $name\ndata: $data\n\n" }
     }
 
     fun enqueueRawStream(sse: String) = enqueue(sse, contentType = "text/event-stream")
 
+    @Synchronized
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         val bodyText = request.body?.let { body -> Buffer().also(body::writeTo).readUtf8() }
-        requests += Recorded(
+        val recorded = Recorded(
             request.method,
             request.url.encodedPath,
             // OkHttp adds Content-Type from the body after application interceptors have run.
@@ -110,7 +121,9 @@ internal class FakeClaudeApi : Interceptor {
                 listOfNotNull(request.body?.contentType()?.let { "content-type" to it.toString() }),
             bodyText?.takeIf { it.isNotEmpty() }?.let { Json.parseToJsonElement(it) as JsonObject },
         )
-        val canned = queue.removeFirstOrNull() ?: error("No canned response left for ${request.method} ${request.url.encodedPath}")
+        requests += recorded
+        val scripted = responder?.invoke(recorded)?.let { Canned(200, sse(it), emptyMap(), "text/event-stream", null) }
+        val canned = scripted ?: queue.removeFirstOrNull() ?: error("No canned response left for ${request.method} ${request.url.encodedPath}")
         canned.failure?.let { throw it }
         return Response.Builder()
             .request(request)

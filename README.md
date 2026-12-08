@@ -3,7 +3,9 @@
 A private household spending tracker for Android (sideloaded, two phones). Its purpose is to show how
 expenses and income change over time by category and subcategory, with budget comparison as a secondary
 view. Transactions come in with as little typing as possible: banking-app screenshots and statement PDFs
-read by Claude, bank notifications, receipts, and manual entry as a fallback. Everything is stored locally
+read by Claude, text copied from a bank's website (for back-filling years of history: Import > Paste text,
+or select the rows in a browser and share them to Big Spender), bank notifications, receipts, and manual
+entry as a fallback. Everything is stored locally
 in Room and works offline; Firebase (Google sign-in + Firestore) is optional and only used to sync the two
 phones. `CLAUDE.md` is the architecture brief.
 

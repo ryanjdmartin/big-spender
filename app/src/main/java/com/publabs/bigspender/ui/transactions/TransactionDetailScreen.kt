@@ -437,7 +437,7 @@ private fun FactsSection(tx: Transaction) {
             "Came from",
             when (tx.sourceType) {
                 SourceType.SCREENSHOT -> "Screenshot"
-                SourceType.PDF -> "Statement PDF"
+                SourceType.PDF -> "Statement (PDF or pasted text)"
                 SourceType.NOTIFICATION -> "Bank notification"
                 SourceType.MANUAL -> "Typed in"
                 SourceType.RECEIPT -> "Receipt"

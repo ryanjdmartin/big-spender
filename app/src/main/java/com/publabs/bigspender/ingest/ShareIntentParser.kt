@@ -16,7 +16,8 @@ data class SharedContent(val documents: List<SharedDocument>) {
 
 /**
  * Reads `ACTION_SEND` / `ACTION_SEND_MULTIPLE` intents (the manifest registers MainActivity for
- * `image/` and `application/pdf` shares). Typical use from the activity:
+ * `image/` and `application/pdf` shares, and for `text/plain` sent on its own). Text selected in a
+ * browser and shared arrives through [parseText]. Typical use from the activity:
  *
  *     ShareIntentParser.parse(intent, contentResolver)?.let { shared ->
  *         // navigate to the import screen, then
@@ -30,6 +31,18 @@ object ShareIntentParser {
 
     fun isShare(intent: Intent?): Boolean =
         intent?.action == Intent.ACTION_SEND || intent?.action == Intent.ACTION_SEND_MULTIPLE
+
+    /**
+     * Text shared with `ACTION_SEND` as `text/plain` (a selection from a web page), or null when
+     * [intent] is something else or the text is blank. A share that carries a file is not text,
+     * even when the sending app adds a caption.
+     */
+    fun parseText(intent: Intent?): String? {
+        if (intent?.action != Intent.ACTION_SEND) return null
+        if (intent.type?.lowercase()?.startsWith("text/") != true) return null
+        if (intent.hasExtra(Intent.EXTRA_STREAM)) return null
+        return intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.takeIf { it.isNotBlank() }
+    }
 
     /** The shared images / PDFs, or null when [intent] is not a share or carries nothing usable. */
     fun parse(intent: Intent?, resolver: ContentResolver? = null): SharedContent? {
