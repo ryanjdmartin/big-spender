@@ -32,18 +32,10 @@ data class ImportJob(
     val retryOfBatchId: String? = null,
     /** True once the review screen was opened for a finished job (it is opened automatically once). */
     val opened: Boolean = false,
-    /** For a long pasted text read in parts: how many are done, of how many. */
-    val progress: ImportProgress? = null,
 )
 
-data class ImportProgress(val done: Int, val total: Int) {
-    /** "Reading part 2 of 5", or null when there is only one part. */
-    val text: String? get() = if (total > 1) "Reading part ${minOf(done + 1, total)} of $total" else null
-}
-
 /**
- * Runs screenshot / PDF / pasted-text imports in the app scope, so an extraction (10-60 s, minutes
- * for a year of pasted history) continues when the
+ * Runs screenshot / PDF imports in the app scope, so an extraction (10-60 s) continues when the
  * user leaves the Import screen or rotates the phone. One per process (see [ImportCoordinator.of]).
  *
  * A failed extraction leaves a STAGED batch with `error` set (the importer saved the files); the
@@ -61,15 +53,9 @@ class ImportCoordinator(private val container: AppContainer) {
     fun start(uris: List<Uri>, mimeTypes: List<String?> = emptyList(), label: String): String =
         launchJob(label, retryOf = null) { container.documentImporter.importUris(uris, mimeTypes) }
 
-    /** Text copied from a bank's website; [accountId] null means "detect automatically". */
-    fun startText(text: String, accountId: String?, label: String = "Pasted text"): String =
-        launchJob(label, retryOf = null) { progress ->
-            container.documentImporter.importText(text, accountId, onProgress = progress)
-        }
-
     fun retry(batchId: String, label: String = "Retrying"): String {
         _jobs.value.firstOrNull { it.retryOfBatchId == batchId && it.state == ImportJobState.Running }?.let { return it.id }
-        return launchJob(label, retryOf = batchId) { progress -> container.documentImporter.retry(batchId, onProgress = progress) }
+        return launchJob(label, retryOf = batchId) { container.documentImporter.retry(batchId) }
     }
 
     /** Shows a failure that happened before any import could start (e.g. a share with nothing usable). */
@@ -87,18 +73,12 @@ class ImportCoordinator(private val container: AppContainer) {
         _warnings.update { it - batchId }
     }
 
-    private fun launchJob(
-        label: String,
-        retryOf: String?,
-        block: suspend (progress: (done: Int, total: Int) -> Unit) -> ImportOutcome,
-    ): String {
+    private fun launchJob(label: String, retryOf: String?, block: suspend () -> ImportOutcome): String {
         val job = ImportJob(UUID.randomUUID().toString(), label, System.currentTimeMillis(), ImportJobState.Running, retryOf)
         _jobs.update { it + job }
         container.appScope.launch {
             try {
-                val outcome = block { done, total ->
-                    _jobs.update { jobs -> jobs.map { if (it.id == job.id) it.copy(progress = ImportProgress(done, total)) else it } }
-                }
+                val outcome = block()
                 if (outcome.succeeded) {
                     if (outcome.warnings.isNotEmpty()) _warnings.update { it + (outcome.batchId to outcome.warnings) }
                     setState(job.id, ImportJobState.Done(outcome.batchId, outcome.rowCount))

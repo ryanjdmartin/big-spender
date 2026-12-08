@@ -3,7 +3,6 @@ package com.publabs.bigspender.ingest
 import android.content.Context
 import android.net.Uri
 import android.webkit.MimeTypeMap
-import com.publabs.bigspender.ai.TextImportLimits
 import com.publabs.bigspender.data.entity.ImportBatch
 import com.publabs.bigspender.data.model.BatchStatus
 import com.publabs.bigspender.data.model.SourceType
@@ -27,8 +26,8 @@ data class ImportOutcome(
 }
 
 /**
- * The screenshot / PDF / pasted-text import flow behind the picker, the paste screen and the share
- * target: read the files or text, keep a private copy, extract with Claude, stage for review.
+ * The screenshot / PDF import flow behind the picker and the share target: read the files, keep
+ * a private copy, extract with Claude, stage for review.
  *
  * The copy lives in `filesDir/imports/<id>/` and is referenced by `ImportBatch.rawPayloadPath`.
  * It is what [retry] re-reads after a failed extraction (no network, no API key yet); the pipeline
@@ -78,91 +77,40 @@ class DocumentImporter(
     ): ImportOutcome {
         require(documents.isNotEmpty()) { "Nothing to import" }
         val directory = withContext(Dispatchers.IO) { savePayload(documents) }
-        return extractAndStage(Payload.Documents(documents), directory, defaultAccountId, useAiCategories)
+        return extractAndStage(documents, directory, defaultAccountId, useAiCategories)
     }
 
     /**
-     * Imports text copied from a bank's website transaction list (pasted, or shared as text).
-     * The text is saved as the batch payload, so a failed extraction can be retried like a file.
-     * @param accountId the account the user chose for this text; it then applies to every row,
-     *   whatever the text seems to say. Null means "detect automatically".
-     * @param onProgress long texts are read in parts: how many are done, of how many.
-     * @throws IllegalArgumentException when the text is empty or over [TextImportLimits].
-     */
-    suspend fun importText(
-        text: String,
-        accountId: String? = null,
-        useAiCategories: Boolean = true,
-        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
-    ): ImportOutcome {
-        require(text.isNotBlank()) { "There is no text to import" }
-        val problem = TextImportLimits.problem(text.length, text.count { it == '\n' } + 1)
-        require(problem == null) { problem!! }
-        val directory = withContext(Dispatchers.IO) {
-            newPayloadDirectory().also { directory ->
-                File(directory, TEXT_FILE).writeText(text)
-                if (accountId != null) File(directory, ACCOUNT_FILE).writeText(accountId)
-            }
-        }
-        return extractAndStage(Payload.Text(text, accountId), directory, accountId, useAiCategories, onProgress = onProgress)
-    }
-
-    /**
-     * Runs extraction again for a batch whose first attempt failed, from the saved files or text.
-     * On success the failed batch is replaced by a new staged batch (see [ImportOutcome.batchId]).
+     * Runs extraction again for a batch whose first attempt failed, from the saved files. On
+     * success the failed batch is replaced by a new staged batch (see [ImportOutcome.batchId]).
      * @throws IllegalStateException when the batch has no saved files to retry from.
      */
-    suspend fun retry(
-        batchId: String,
-        defaultAccountId: String? = null,
-        useAiCategories: Boolean = true,
-        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
-    ): ImportOutcome {
+    suspend fun retry(batchId: String, defaultAccountId: String? = null, useAiCategories: Boolean = true): ImportOutcome {
         val batch = checkNotNull(imports.getBatch(batchId)) { "No import batch $batchId" }
         check(batch.status == BatchStatus.STAGED && batch.error != null) { "This import does not need a retry" }
         val directory = batch.rawPayloadPath?.let(::File)
-        val payload = withContext(Dispatchers.IO) { directory?.let(::loadPayload) }
-        check(payload != null) { "The original files are no longer available; import them again" }
-        val account = defaultAccountId ?: (payload as? Payload.Text)?.accountId
-        val outcome = extractAndStage(payload, directory!!, account, useAiCategories, replacing = batch, onProgress = onProgress)
+        val documents = withContext(Dispatchers.IO) { directory?.let(::loadPayload).orEmpty() }
+        check(documents.isNotEmpty()) { "The original files are no longer available; import them again" }
+        val outcome = extractAndStage(documents, directory!!, defaultAccountId, useAiCategories, replacing = batch)
         if (outcome.succeeded) imports.deleteBatch(batch.id)
         return outcome
     }
 
-    /** What a batch was made from, as given or as read back from its saved copy. */
-    private sealed interface Payload {
-        class Documents(val documents: List<SourceDocument>) : Payload
-
-        /** [accountId] is the account the user chose on the paste screen, if any. */
-        class Text(val text: String, val accountId: String?) : Payload
-    }
-
     private suspend fun extractAndStage(
-        payload: Payload,
+        documents: List<SourceDocument>,
         directory: File,
         defaultAccountId: String?,
         useAiCategories: Boolean,
         replacing: ImportBatch? = null,
-        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
     ): ImportOutcome {
-        val sourceType = when (payload) {
-            is Payload.Documents -> ScreenshotPdfSource.sourceTypeFor(payload.documents.map { it.mimeType })
-            is Payload.Text -> TEXT_SOURCE_TYPE
-        }
-        val fallbackLabel = when {
-            payload is Payload.Text -> "Pasted text"
-            (payload as Payload.Documents).documents.size > 1 -> "${payload.documents.size} files"
-            sourceType == SourceType.PDF -> "PDF"
-            else -> "Screenshot"
+        val sourceType = ScreenshotPdfSource.sourceTypeFor(documents.map { it.mimeType })
+        val fallbackLabel = if (documents.size == 1) {
+            if (sourceType == SourceType.PDF) "PDF" else "Screenshot"
+        } else {
+            "${documents.size} files"
         }
         val result = try {
-            when (payload) {
-                is Payload.Documents -> source.readAll(payload.documents)
-                is Payload.Text -> source.readText(payload.text, onProgress).let { read ->
-                    // An account chosen by hand is a fact; what the text suggests is only a guess.
-                    if (payload.accountId == null) read else read.copy(candidates = read.candidates.map { it.copy(accountId = payload.accountId) })
-                }
-            }
+            source.readAll(documents)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -199,32 +147,20 @@ class DocumentImporter(
         return ImportOutcome(batchId, result.candidates.size, result.warnings)
     }
 
-    private fun newPayloadDirectory(): File {
+    private fun savePayload(documents: List<SourceDocument>): File {
         val directory = File(payloadRoot, UUID.randomUUID().toString())
         check(directory.mkdirs() || directory.isDirectory) { "Could not create ${directory.path}" }
-        return directory
-    }
-
-    private fun savePayload(documents: List<SourceDocument>): File {
-        val directory = newPayloadDirectory()
         documents.forEachIndexed { i, document ->
             File(directory, "%03d.%s".format(i, extensionFor(document.mimeType))).writeBytes(document.bytes)
         }
         return directory
     }
 
-    private fun loadPayload(directory: File): Payload? {
-        val text = File(directory, TEXT_FILE)
-        if (text.isFile) {
-            val account = File(directory, ACCOUNT_FILE).takeIf { it.isFile }?.readText()?.trim()?.takeIf(String::isNotEmpty)
-            return Payload.Text(text.readText(), account)
-        }
-        val documents = directory.listFiles().orEmpty().filter { it.isFile }.sortedBy { it.name }.mapNotNull { file ->
+    private fun loadPayload(directory: File): List<SourceDocument> =
+        directory.listFiles().orEmpty().filter { it.isFile }.sortedBy { it.name }.mapNotNull { file ->
             val mime = mimeFromName(file.name) ?: return@mapNotNull null
             SourceDocument(file.readBytes(), mime, file.name)
         }
-        return documents.takeIf { it.isNotEmpty() }?.let(Payload::Documents)
-    }
 
     /** Removes saved files that no batch refers to any more (call occasionally, e.g. at start-up). */
     suspend fun purgeOrphanedPayloads(referenced: Collection<String?>) = withContext(Dispatchers.IO) {
@@ -234,18 +170,6 @@ class DocumentImporter(
 
     companion object {
         const val PAYLOAD_DIR = "imports"
-
-        /** The pasted text of a text import, and beside it the account chosen for it (if one was). */
-        const val TEXT_FILE = "paste.txt"
-        const val ACCOUNT_FILE = "account"
-
-        /**
-         * Pasted text is stored as [SourceType.PDF]: both are a bank's own list of posted rows as
-         * text. A new enum constant would be written into synced transactions, and a phone still
-         * on an older build cannot decode a constant it does not know: the sync engine skips such
-         * a row and moves on, so the row would never arrive there.
-         */
-        val TEXT_SOURCE_TYPE = SourceType.PDF
 
         /** Claude's document limit is well above this; phones produce 1-5 MB screenshots. */
         const val MAX_BYTES = 25 * 1024 * 1024

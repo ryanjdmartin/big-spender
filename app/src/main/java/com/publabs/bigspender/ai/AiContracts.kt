@@ -72,19 +72,6 @@ interface DocumentExtractor {
             label = results.firstNotNullOfOrNull { it.label },
         )
     }
-
-    /**
-     * Text copied from a bank's website transaction list and pasted (or shared) into the app.
-     * Same result and rules as [extract]. A long text is read in several parts; [onProgress]
-     * reports how many of them are done and may be called from any thread.
-     * @throws AiException with [AiErrorKind.TOO_LARGE] beyond [TextImportLimits].
-     */
-    suspend fun extractText(
-        text: String,
-        accounts: List<AccountContext>,
-        today: LocalDate = LocalDate.now(),
-        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
-    ): ExtractionResult = throw UnsupportedOperationException("This extractor cannot read pasted text")
 }
 
 /** Receipt lines that belong to one subcategory, e.g. the grocery part of a Walmart receipt. */
@@ -234,13 +221,6 @@ class AiServices(
             documentExtractor = object : DocumentExtractor {
                 override suspend fun extract(document: DocumentInput, accounts: List<AccountContext>): ExtractionResult =
                     throw AiNotConfiguredException()
-
-                override suspend fun extractText(
-                    text: String,
-                    accounts: List<AccountContext>,
-                    today: LocalDate,
-                    onProgress: (done: Int, total: Int) -> Unit,
-                ): ExtractionResult = throw AiNotConfiguredException()
             },
             receiptSplitter = object : ReceiptSplitter {
                 override suspend fun split(receipt: DocumentInput, categories: List<CategoryOption>): ReceiptSplitResult =

@@ -9,8 +9,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /**
- * Reads transactions out of banking-app screenshots and statement PDFs with the smart model
- * (pasted text goes to [ClaudeTextExtractor]).
+ * Reads transactions out of banking-app screenshots and statement PDFs with the smart model.
  *
  * The model copies what is printed (amounts as text, dates as it reads them) and flags what it
  * had to assume; this class does the parts that must be exact or deterministic: amounts to cents,
@@ -24,14 +23,6 @@ internal class ClaudeDocumentExtractor(
     private val preparer: DocumentPreparer,
     private val today: () -> LocalDate = LocalDate::now,
 ) : DocumentExtractor {
-    private val text = ClaudeTextExtractor(client)
-
-    override suspend fun extractText(
-        text: String,
-        accounts: List<AccountContext>,
-        today: LocalDate,
-        onProgress: (done: Int, total: Int) -> Unit,
-    ): ExtractionResult = this.text.extract(text, accounts, today, onProgress)
 
     override suspend fun extract(document: DocumentInput, accounts: List<AccountContext>): ExtractionResult =
         extractAll(listOf(document), accounts, today())

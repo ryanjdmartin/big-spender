@@ -1,7 +1,5 @@
 package com.publabs.bigspender.ingest
 
-import android.content.Intent
-import android.net.Uri
 import com.publabs.bigspender.ai.AiNotConfiguredException
 import com.publabs.bigspender.ai.ExtractionResult
 import com.publabs.bigspender.data.entity.ExclusionRule
@@ -572,107 +570,6 @@ class ImportPipelineTest {
         pipeline.discard(retried.batchId)
         assertFalse(payload.exists())
         assertThrows(IllegalStateException::class.java) { runBlocking { t.app.documentImporter.retry(retried.batchId) } }
-    }
-
-    private val pasted = "2026-03-02 EXAMPLE GROCER -42.10 1,000.00" + System.lineSeparator() + "2026-03-03 CORNER CAFE -4.50 995.50"
-
-    @Test
-    fun `pasted text is saved, extracted and staged like a document`() = runBlocking<Unit> {
-        val extractor = FakeExtractor(
-            ExtractionResult(
-                candidates = listOf(
-                    t.candidate("EXAMPLE GROCER", 4_210, "2026-03-02", account = null),
-                    t.candidate("CORNER CAFE", 450, "2026-03-03", account = null),
-                    // The same coffee again on the same day: a real repeat, kept.
-                    t.candidate("CORNER CAFE", 450, "2026-03-03", account = null),
-                ),
-                warnings = listOf("One row was incomplete"),
-                label = "Invented chequing list",
-            ),
-        )
-        t.useAi(extractor = extractor)
-        val progress = ArrayList<Pair<Int, Int>>()
-        val outcome = t.app.documentImporter.importText(pasted, onProgress = { done, total -> progress += done to total })
-
-        assertTrue(outcome.succeeded)
-        assertEquals(3, outcome.rowCount)
-        assertEquals(listOf("One row was incomplete"), outcome.warnings)
-        assertEquals(listOf(pasted), extractor.seenText)
-        assertEquals(listOf(1 to 1), progress)
-        val batch = t.app.imports.getBatch(outcome.batchId)!!
-        assertEquals(DocumentImporter.TEXT_SOURCE_TYPE, batch.sourceType)
-        assertEquals("Invented chequing list, 3 rows", batch.sourceLabel)
-        val payload = File(batch.rawPayloadPath!!)
-        assertEquals(listOf(DocumentImporter.TEXT_FILE), payload.list()!!.toList())
-        assertEquals(pasted, File(payload, DocumentImporter.TEXT_FILE).readText())
-        // Nothing said which account: the rows wait for one, and all three are ticked.
-        val staged = t.app.imports.getStaged(batch.id)
-        assertTrue(staged.all { it.accountId == null && it.include })
-
-        pipeline.setBatchAccount(batch.id, t.td)
-        pipeline.commit(batch.id)
-        assertFalse(payload.exists())
-        assertEquals(3, t.all().size)
-        assertTrue(t.all().all { it.accountId == t.td })
-    }
-
-    @Test
-    fun `the account chosen for a paste wins over what the text suggests and survives a retry`() = runBlocking<Unit> {
-        val extractor = FakeExtractor(failWith = AiNotConfiguredException())
-        t.useAi(extractor = extractor)
-        val failed = t.app.documentImporter.importText(pasted, accountId = t.scotia)
-        assertFalse(failed.succeeded)
-        val failedBatch = t.app.imports.getBatch(failed.batchId)!!
-        assertEquals("Pasted text", failedBatch.sourceLabel)
-        assertNotNull(failedBatch.error)
-        assertEquals(
-            listOf(DocumentImporter.ACCOUNT_FILE, DocumentImporter.TEXT_FILE),
-            File(failedBatch.rawPayloadPath!!).list()!!.sorted(),
-        )
-
-        // The retry button knows nothing about the account: it comes back from the saved copy.
-        extractor.failWith = null
-        extractor.result = ExtractionResult(
-            candidates = listOf(t.candidate("EXAMPLE GROCER", 4_210, "2026-03-02", account = t.td)),
-            accountId = t.td,
-        )
-        val retried = t.app.documentImporter.retry(failed.batchId)
-        assertTrue(retried.succeeded)
-        assertEquals(listOf(pasted), extractor.seenText.distinct())
-        assertNull(t.app.imports.getBatch(failed.batchId))
-        assertEquals(t.scotia, t.app.imports.getStaged(retried.batchId).single().accountId)
-        assertEquals(1, t.app.imports.observeBatches().first().size)
-
-        pipeline.discard(retried.batchId)
-        assertFalse(File(failedBatch.rawPayloadPath!!).exists())
-    }
-
-    @Test
-    fun `empty and oversized pastes are refused before anything is stored`() = runBlocking<Unit> {
-        t.useAi(extractor = FakeExtractor(ExtractionResult(emptyList())))
-        assertThrows(IllegalArgumentException::class.java) { runBlocking { t.app.documentImporter.importText("   ") } }
-        val huge = "x".repeat(com.publabs.bigspender.ai.TextImportLimits.MAX_CHARS + 1)
-        val e = assertThrows(IllegalArgumentException::class.java) { runBlocking { t.app.documentImporter.importText(huge) } }
-        assertTrue(e.message.orEmpty().contains("too much text"))
-        assertTrue(t.app.imports.observeBatches().first().isEmpty())
-    }
-
-    @Test
-    fun `text shared from a browser is recognised and files are not mistaken for it`() {
-        val text = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, pasted)
-        assertEquals(pasted, ShareIntentParser.parseText(text))
-        assertTrue(ShareIntentParser.isShare(text))
-        assertNull(ShareIntentParser.parse(text))
-
-        assertNull(ShareIntentParser.parseText(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "  ")))
-        assertNull(ShareIntentParser.parseText(Intent(Intent.ACTION_SEND).setType("text/plain")))
-        assertNull(ShareIntentParser.parseText(Intent(Intent.ACTION_MAIN).putExtra(Intent.EXTRA_TEXT, pasted)))
-        assertNull(ShareIntentParser.parseText(Intent(Intent.ACTION_SEND_MULTIPLE).setType("text/plain").putExtra(Intent.EXTRA_TEXT, pasted)))
-        // A screenshot shared with a caption is still a screenshot.
-        val image = Intent(Intent.ACTION_SEND).setType("image/png")
-            .putExtra(Intent.EXTRA_STREAM, Uri.parse("content://example.provider/shots/1.png")).putExtra(Intent.EXTRA_TEXT, "caption")
-        assertNull(ShareIntentParser.parseText(image))
-        assertNotNull(ShareIntentParser.parse(image))
     }
 
     @Test

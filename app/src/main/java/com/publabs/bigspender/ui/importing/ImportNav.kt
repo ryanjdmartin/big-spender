@@ -16,7 +16,6 @@ import com.publabs.bigspender.AppContainer
 import com.publabs.bigspender.ingest.SharedContent
 import com.publabs.bigspender.ui.nav.Routes
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.getAndUpdate
 
 /** Routes of the Import tab. All start with "import/" so the tab stays highlighted. */
 object ImportRoutes {
@@ -24,9 +23,6 @@ object ImportRoutes {
 
     const val REVIEW = "import/review/{batchId}"
     fun review(batchId: String) = "import/review/${Uri.encode(batchId)}"
-
-    /** Paste (or receive shared) text copied from a bank's website. */
-    const val PASTE = "import/paste"
 
     /** Bank alert capture: access status and the captured-alerts list. */
     const val ALERTS = "import/alerts"
@@ -45,7 +41,6 @@ fun NavGraphBuilder.importGraph(nav: NavHostController) {
     composable(ImportRoutes.HOME) {
         ImportHomeScreen(
             onReview = { nav.navigate(ImportRoutes.review(it)) },
-            onPaste = { nav.navigate(ImportRoutes.PASTE) { launchSingleTop = true } },
             onReceipt = { nav.navigate(ImportRoutes.receiptSplit()) },
             onAlerts = { nav.navigate(ImportRoutes.ALERTS) },
             onSettings = { nav.navigate(Routes.SETTINGS) },
@@ -61,9 +56,6 @@ fun NavGraphBuilder.importGraph(nav: NavHostController) {
             },
             onSettings = { nav.navigate(Routes.SETTINGS) },
         )
-    }
-    composable(ImportRoutes.PASTE) {
-        PasteTextScreen(onBack = { nav.popBackStack() }, onStarted = { nav.popBackStack(ImportRoutes.HOME, inclusive = false) })
     }
     composable(ImportRoutes.ALERTS) { BankAlertsScreen(onBack = { nav.popBackStack() }) }
     composable(
@@ -99,9 +91,6 @@ fun NavHostController.switchTab(route: String, restore: Boolean = true) {
  */
 object AppNavRequests {
     val pendingTab = MutableStateFlow<String?>(null)
-
-    /** A destination inside the pending tab to open once the tab is showing (the paste screen for shared text). */
-    val pendingRoute = MutableStateFlow<String?>(null)
 }
 
 /** Call once inside BigSpenderRoot with its NavHostController (after the NavHost is set up). */
@@ -116,9 +105,6 @@ fun PendingNavigationEffect(nav: NavHostController) {
         }
         if (AppNavRequests.pendingTab.compareAndSet(route, null)) {
             runCatching { nav.switchTab(route, restore = false) }
-            AppNavRequests.pendingRoute.getAndUpdate { null }?.let { inner ->
-                runCatching { nav.navigate(inner) { launchSingleTop = true } }
-            }
         }
     }
 }
@@ -140,23 +126,4 @@ object ShareImport {
         }
         AppNavRequests.pendingTab.value = Routes.IMPORT
     }
-
-    /**
-     * Text shared from a browser. It is not imported straight away: the paste screen opens with
-     * it filled in, because a selection says less about its account than a screenshot does and
-     * a year of rows is worth a look (and an account choice) before it is sent to Claude.
-     */
-    fun handleText(text: String) {
-        PasteInbox.shared.value = text
-        AppNavRequests.pendingRoute.value = ImportRoutes.PASTE
-        AppNavRequests.pendingTab.value = Routes.IMPORT
-    }
-}
-
-/**
- * Text handed over by the share target for the paste screen to show. Too big for nav arguments.
- * The paste screen empties it when the user edits, clears or imports the text.
- */
-object PasteInbox {
-    val shared = MutableStateFlow<String?>(null)
 }

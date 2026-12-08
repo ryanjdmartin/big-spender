@@ -35,17 +35,11 @@ class MainActivity : ComponentActivity() {
     /**
      * Screenshots / PDFs shared from another app: the import starts at once in the app scope
      * (the share's read permission does not outlive this task) and the Import tab is shown.
-     * Shared text opens the paste screen filled in, so the account can be chosen before it is sent.
      */
     private fun handleShare(intent: Intent?) {
         if (intent == null || !ShareIntentParser.isShare(intent)) return
         // Reopened from the recents list: the share was dealt with when it first arrived.
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-        val text = ShareIntentParser.parseText(intent)
-        if (text != null) {
-            ShareImport.handleText(text)
-        } else {
-            ShareImport.handle(appContainer, ShareIntentParser.parse(intent, contentResolver))
-        }
+        ShareImport.handle(appContainer, ShareIntentParser.parse(intent, contentResolver))
     }
 }

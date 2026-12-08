@@ -7,10 +7,7 @@ import com.publabs.bigspender.data.model.CategorySource
 import com.publabs.bigspender.data.model.Direction
 import com.publabs.bigspender.domain.ingest.StagedMatchKind
 import com.publabs.bigspender.ingest.StagedReviewRow
-import com.publabs.bigspender.ai.TextImportLimits
 import com.publabs.bigspender.data.model.CategoryKind
-import com.publabs.bigspender.ui.importing.ImportProgress
-import com.publabs.bigspender.ui.importing.PasteDraft
 import com.publabs.bigspender.ui.importing.ReceiptMatcher
 import com.publabs.bigspender.ui.importing.SubcategoryLabel
 import com.publabs.bigspender.ui.importing.ReviewSummary
@@ -46,42 +43,6 @@ class ImportUiLogicTest {
         excludedByRule = if (excluded) ExclusionRule(pattern = "fee") else null,
         categoryWillApply = willApply,
     )
-
-    @Test
-    fun `a short paste stays editable and a long one is held with a preview`() {
-        val small = PasteDraft("2026-03-01 INVENTED SHOP 4.75" + "\n" + "2026-03-02 INVENTED CAFE 3.10")
-        assertFalse(small.isLarge)
-        assertTrue(small.canImport)
-        assertEquals(small.text, small.preview)
-        assertEquals("2 lines · 59 characters", small.countText)
-        assertEquals("1 line · 1 character", PasteDraft("x").countText)
-        assertFalse(PasteDraft("").canImport)
-        assertFalse(PasteDraft("  ").canImport)
-        assertEquals(0, PasteDraft("").lines)
-
-        val rows = (1..1_200).map { "2026-03-01 INVENTED SHOP $it " + "x".repeat(180) }
-        val large = PasteDraft(rows.joinToString("\n"))
-        assertTrue(large.isLarge)
-        assertTrue(large.canImport)
-        assertEquals(1_200, large.lines)
-        // The preview is a screenful however long the text is; the text itself is kept whole.
-        val preview = large.preview.lines()
-        assertEquals(PasteDraft.PREVIEW_HEAD_LINES + 1 + PasteDraft.PREVIEW_TAIL_LINES, preview.size)
-        assertTrue(preview.first().startsWith("2026-03-01 INVENTED SHOP 1 "))
-        assertTrue(preview.last().startsWith("2026-03-01 INVENTED SHOP 1200 "))
-        assertTrue(preview.all { it.length <= PasteDraft.PREVIEW_LINE_CHARS + 1 })
-        assertEquals("… 1,170 more lines …", preview[PasteDraft.PREVIEW_HEAD_LINES])
-        assertEquals(rows.last(), large.text.lines().last())
-
-        val tooBig = PasteDraft("x".repeat(TextImportLimits.MAX_CHARS + 1))
-        assertFalse(tooBig.canImport)
-        assertTrue(tooBig.problem!!.contains("too much text"))
-        assertTrue(PasteDraft("a" + "\n".repeat(TextImportLimits.MAX_LINES)).problem != null)
-
-        assertEquals("Reading part 3 of 5", ImportProgress(2, 5).text)
-        assertEquals("Reading part 5 of 5", ImportProgress(5, 5).text)
-        assertNull(ImportProgress(0, 1).text)
-    }
 
     @Test
     fun `review chips write a category path the way the rest of the app does`() {

@@ -132,20 +132,6 @@ class FakeExtractor(var result: ExtractionResult? = null, var failWith: Exceptio
         failWith?.let { throw it }
         return result!!
     }
-
-    val seenText = ArrayList<String>()
-
-    override suspend fun extractText(
-        text: String,
-        accounts: List<AccountContext>,
-        today: LocalDate,
-        onProgress: (done: Int, total: Int) -> Unit,
-    ): ExtractionResult {
-        seenText += text
-        failWith?.let { throw it }
-        onProgress(1, 1)
-        return result!!
-    }
 }
 
 class FakeAdvisor(private val judge: (ReconciliationCandidate) -> ReconciliationAdvice?) : ReconciliationAdvisor {

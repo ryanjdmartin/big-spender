@@ -20,7 +20,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
-import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PictureAsPdf
@@ -143,7 +142,6 @@ class ImportHomeViewModel(private val container: AppContainer) : ViewModel() {
 @Composable
 fun ImportHomeScreen(
     onReview: (String) -> Unit,
-    onPaste: () -> Unit,
     onReceipt: () -> Unit,
     onAlerts: () -> Unit,
     onSettings: () -> Unit,
@@ -180,8 +178,7 @@ fun ImportHomeScreen(
             item(key = "actions") {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        "Share a screenshot of your banking app's transaction list to Big Spender, or pick files here. " +
-                            "For older history, select the rows on your bank's website and share or paste the text.",
+                        "Share a screenshot of your banking app's transaction list to Big Spender, or pick files here.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -201,12 +198,6 @@ fun ImportHomeScreen(
                         subtitle = "A statement downloaded from your bank",
                         onClick = { runCatching { pickPdf.launch(arrayOf("application/pdf")) } },
                     )
-                    BigAction(
-                        icon = Icons.Outlined.ContentPaste,
-                        title = "Paste text",
-                        subtitle = "Rows copied from your bank's website, for older history",
-                        onClick = onPaste,
-                    )
                 }
             }
 
@@ -221,7 +212,6 @@ fun ImportHomeScreen(
                     PendingBatchCard(
                         batch = batch,
                         retrying = batch.id in state.retrying,
-                        progress = state.jobs.firstOrNull { it.retryOfBatchId == batch.id && it.state == ImportJobState.Running }?.progress,
                         hasApiKey = state.hasApiKey,
                         onReview = { onReview(batch.id) },
                         onRetry = { vm.retry(batch) },
@@ -323,8 +313,6 @@ private fun BigAction(icon: ImageVector, title: String, subtitle: String, onClic
     }
 }
 
-private fun elapsedText(seconds: Long): String = if (seconds < 60) "${seconds}s" else "${seconds / 60}m ${seconds % 60}s"
-
 /** Seconds since [startedAt], ticking while shown. */
 @Composable
 private fun elapsedSeconds(startedAt: Long): Long {
@@ -339,27 +327,17 @@ private fun elapsedSeconds(startedAt: Long): Long {
 }
 
 @Composable
-private fun RunningText(startedAt: Long, progress: ImportProgress? = null) {
+private fun RunningText(startedAt: Long) {
     val seconds = elapsedSeconds(startedAt)
-    val parts = progress?.text
     val stage = when {
-        parts != null -> parts
-        seconds < 3 -> "Saving a copy"
+        seconds < 3 -> "Saving a copy of the files"
         seconds < 45 -> "Claude is reading the transactions"
         else -> "Still working: long statements take a little longer"
     }
-    Text("$stage · ${elapsedText(seconds)}", style = MaterialTheme.typography.bodyMedium)
-    if (parts != null && progress.total > 0) {
-        LinearProgressIndicator(
-            progress = { progress.done.toFloat() / progress.total },
-            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-        )
-    } else {
-        LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp))
-    }
+    Text("$stage · ${seconds}s", style = MaterialTheme.typography.bodyMedium)
+    LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp))
     Text(
-        (if (parts != null) "A long text is read in parts, a few at a time, and can take several minutes. " else "This usually takes 10 to 60 seconds. ") +
-            "You can leave this screen; the import carries on and waits here for review.",
+        "This usually takes 10 to 60 seconds. You can leave this screen; the import carries on and waits here for review.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -372,7 +350,7 @@ private fun JobCard(job: ImportJob, onDismiss: () -> Unit) {
             Text(job.label.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(4.dp))
             when (val s = job.state) {
-                ImportJobState.Running -> RunningText(job.startedAt, job.progress)
+                ImportJobState.Running -> RunningText(job.startedAt)
                 is ImportJobState.Failed -> {
                     Text(s.message, color = MaterialTheme.colorScheme.error)
                     TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text("Dismiss") }
@@ -387,7 +365,6 @@ private fun JobCard(job: ImportJob, onDismiss: () -> Unit) {
 private fun PendingBatchCard(
     batch: ImportBatch,
     retrying: Boolean,
-    progress: ImportProgress?,
     hasApiKey: Boolean,
     onReview: () -> Unit,
     onRetry: () -> Unit,
@@ -404,7 +381,7 @@ private fun PendingBatchCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             when {
-                retrying -> RunningText(remember(batch.id) { System.currentTimeMillis() }, progress)
+                retrying -> RunningText(remember(batch.id) { System.currentTimeMillis() })
                 failed -> {
                     Text("Could not be read: ${batch.error}", color = MaterialTheme.colorScheme.error)
                     if (!hasApiKey) {
