@@ -194,7 +194,7 @@ fun TransactionsScreen(
             OutlinedTextField(
                 value = state.filter.text,
                 onValueChange = { text -> viewModel.setFilter { it.copy(text = text) } },
-                placeholder = { Text("Search merchant, description or note") },
+                placeholder = { Text("Search transactions", maxLines = 1) },
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 trailingIcon = {
                     if (state.filter.text.isNotEmpty()) {
