@@ -18,7 +18,7 @@ enum class Direction { EXPENSE, INCOME }
 /** How a transaction (or a staged candidate) got its subcategory. */
 enum class CategorySource { NONE, MANUAL, INDEX, RULE, AI }
 
-enum class SourceType { SCREENSHOT, PDF, NOTIFICATION, MANUAL, RECEIPT, OPEN_BANKING }
+enum class SourceType { SCREENSHOT, PDF, NOTIFICATION, MANUAL, RECEIPT, OPEN_BANKING, CSV }
 
 /** Who taught the merchant index an entry. MANUAL entries outrank AI ones. */
 enum class MappingSource { MANUAL, AI }

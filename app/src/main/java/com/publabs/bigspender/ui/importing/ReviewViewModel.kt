@@ -7,6 +7,7 @@ import com.publabs.bigspender.data.entity.Account
 import com.publabs.bigspender.data.entity.ImportBatch
 import com.publabs.bigspender.data.model.Direction
 import com.publabs.bigspender.ingest.CommitResult
+import com.publabs.bigspender.ingest.CsvSignNote
 import com.publabs.bigspender.ingest.StagedReviewRow
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
@@ -32,6 +33,8 @@ data class ReviewUiState(
     val message: String? = null,
     val commitResult: CommitResult? = null,
     val discarded: Boolean = false,
+    /** For a CSV import: how money in and out were told apart, one line per file. */
+    val signNotes: List<CsvSignNote> = emptyList(),
 ) {
     val categoryById: Map<String, SubcategoryLabel> = categories.associateBy { it.id }
     val accountById: Map<String, Account> = accounts.associateBy { it.id }
@@ -53,9 +56,25 @@ class ReviewViewModel(private val container: AppContainer, private val batchId: 
         val message: String? = null,
         val commitResult: CommitResult? = null,
         val discarded: Boolean = false,
+        val signNotes: List<CsvSignNote> = emptyList(),
     )
 
     private val local = MutableStateFlow(Local())
+
+    init {
+        viewModelScope.launch { loadSignNotes() }
+    }
+
+    private suspend fun loadSignNotes() {
+        val notes = runCatching { container.csvImporter.signNotes(batchId) }.getOrDefault(emptyList())
+        local.update { it.copy(signNotes = notes) }
+    }
+
+    /** Swaps money in and money out for every row of CSV file [index]. */
+    fun flip(index: Int) = act(busy = "Flipping in and out") {
+        container.csvImporter.flip(batchId, index)
+        loadSignNotes()
+    }
 
     private val reference = combine(
         container.accounts.observeAll(),
@@ -92,6 +111,7 @@ class ReviewViewModel(private val container: AppContainer, private val batchId: 
             message = l.message,
             commitResult = l.commitResult,
             discarded = l.discarded,
+            signNotes = l.signNotes,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ReviewUiState())
 
@@ -143,7 +163,8 @@ class ReviewViewModel(private val container: AppContainer, private val batchId: 
         // In the app scope: leaving the screen must not interrupt a commit half-way through its follow-ups.
         container.appScope.launch {
             try {
-                val result = pipeline.commit(batchId)
+                // For a CSV import this also remembers the file's column layout for next time.
+                val result = container.csvImporter.commitRemembering(batchId) { pipeline.commit(batchId) }
                 coordinator.forgetBatch(batchId)
                 local.update { it.copy(busy = null, commitResult = result) }
             } catch (e: CancellationException) {

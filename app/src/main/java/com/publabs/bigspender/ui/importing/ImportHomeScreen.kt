@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PictureAsPdf
@@ -54,6 +55,7 @@ import androidx.lifecycle.viewModelScope
 import com.publabs.bigspender.AppContainer
 import com.publabs.bigspender.data.entity.ImportBatch
 import com.publabs.bigspender.data.model.BatchStatus
+import com.publabs.bigspender.data.model.SourceType
 import com.publabs.bigspender.ui.containerViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -111,6 +113,11 @@ class ImportHomeViewModel(private val container: AppContainer) : ViewModel() {
         coordinator.start(listOf(uri), listOf("application/pdf"), "PDF statement")
     }
 
+    /** Bank CSV exports. The picker cannot filter them reliably, so what each file is, is checked on import. */
+    fun importCsv(uris: List<Uri>) {
+        if (uris.isNotEmpty()) coordinator.start(uris, label = if (uris.size == 1) "CSV file" else plural(uris.size, "CSV file"))
+    }
+
     fun retry(batch: ImportBatch) {
         coordinator.retry(batch.id, "Retrying ${batch.sourceLabel}")
     }
@@ -142,6 +149,7 @@ class ImportHomeViewModel(private val container: AppContainer) : ViewModel() {
 @Composable
 fun ImportHomeScreen(
     onReview: (String) -> Unit,
+    onColumns: (String) -> Unit,
     onReceipt: () -> Unit,
     onAlerts: () -> Unit,
     onSettings: () -> Unit,
@@ -157,6 +165,9 @@ fun ImportHomeScreen(
     val pickPdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.importPdf(uri)
     }
+    val pickCsv = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        vm.importCsv(uris)
+    }
     var discarding by remember { mutableStateOf<ImportBatch?>(null) }
 
     // A finished extraction opens its review once, so sharing a screenshot leads straight to it.
@@ -165,6 +176,13 @@ fun ImportHomeScreen(
         val done = finished?.state as? ImportJobState.Done ?: return@LaunchedEffect
         vm.markOpened(finished.id)
         if (done.rowCount > 0) onReview(done.batchId)
+    }
+    // A CSV file whose columns could not be worked out opens the columns screen once, the same way.
+    val unmapped = state.jobs.firstOrNull { it.state is ImportJobState.NeedsColumns }
+    LaunchedEffect(unmapped?.id) {
+        val waiting = unmapped?.state as? ImportJobState.NeedsColumns ?: return@LaunchedEffect
+        vm.dismissJob(unmapped.id)
+        onColumns(waiting.batchId)
     }
 
     FeatureScaffold(title = "Import", snackbar = snackbar) { padding ->
@@ -178,7 +196,8 @@ fun ImportHomeScreen(
             item(key = "actions") {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        "Share a screenshot of your banking app's transaction list to Big Spender, or pick files here.",
+                        "Share a screenshot of your banking app's transaction list to Big Spender, or pick files here. " +
+                            "For months or years at once, download a CSV export from your bank's website and open or share it with Big Spender.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -198,10 +217,18 @@ fun ImportHomeScreen(
                         subtitle = "A statement downloaded from your bank",
                         onClick = { runCatching { pickPdf.launch(arrayOf("application/pdf")) } },
                     )
+                    BigAction(
+                        icon = Icons.Outlined.Description,
+                        title = "CSV file",
+                        subtitle = "Transactions downloaded from your bank's website; several files at once is fine",
+                        onClick = { runCatching { pickCsv.launch(CSV_PICKER_TYPES) } },
+                    )
                 }
             }
 
-            val visibleJobs = state.jobs.filter { it.state !is ImportJobState.Done && it.retryOfBatchId == null }
+            val visibleJobs = state.jobs.filter {
+                (it.state == ImportJobState.Running || it.state is ImportJobState.Failed) && it.retryOfBatchId == null
+            }
             items(visibleJobs, key = { "job-" + it.id }) { job ->
                 JobCard(job, onDismiss = { vm.dismissJob(job.id) })
             }
@@ -212,9 +239,11 @@ fun ImportHomeScreen(
                     PendingBatchCard(
                         batch = batch,
                         retrying = batch.id in state.retrying,
+                        progress = state.jobs.firstOrNull { it.retryOfBatchId == batch.id && it.state == ImportJobState.Running }?.progress,
                         hasApiKey = state.hasApiKey,
                         onReview = { onReview(batch.id) },
                         onRetry = { vm.retry(batch) },
+                        onColumns = { onColumns(batch.id) },
                         onDiscard = { discarding = batch },
                         onSettings = onSettings,
                     )
@@ -281,6 +310,13 @@ fun ImportHomeScreen(
 
 private const val MAX_IMAGES = 20
 
+/**
+ * What the CSV picker lets through. Downloads are filed as text/csv, text/comma-separated-values,
+ * application/csv, application/vnd.ms-excel, text/plain or application/octet-stream depending on
+ * the browser, so the filter is wide and the importer checks the content.
+ */
+private val CSV_PICKER_TYPES = arrayOf("text/*", "application/csv", "application/x-csv", "application/vnd.ms-excel", "application/octet-stream")
+
 @Composable
 private fun ApiKeyCard(onSettings: () -> Unit) {
     Card(
@@ -291,7 +327,7 @@ private fun ApiKeyCard(onSettings: () -> Unit) {
             Text("Claude API key needed", style = MaterialTheme.typography.titleMedium)
             Text(
                 "Reading screenshots, statements and receipts uses Claude. Add the API key in Settings first; " +
-                    "it only needs doing once and syncs to the other phone.",
+                    "it only needs doing once and syncs to the other phone. CSV files are read without it.",
                 style = MaterialTheme.typography.bodyMedium,
             )
             Button(onClick = onSettings) { Text("Open Settings") }
@@ -326,18 +362,33 @@ private fun elapsedSeconds(startedAt: Long): Long {
     return ((now - startedAt) / 1000).coerceAtLeast(0)
 }
 
+private fun elapsedText(seconds: Long): String = if (seconds < 60) "${seconds}s" else "${seconds / 60}m ${seconds % 60}s"
+
+/** [csv]: the files are read in code at once; what takes time is suggesting categories for the rows. */
 @Composable
-private fun RunningText(startedAt: Long) {
+private fun RunningText(startedAt: Long, progress: ImportProgress? = null, csv: Boolean = false) {
     val seconds = elapsedSeconds(startedAt)
+    val files = progress?.takeIf { it.done < it.total }?.text
     val stage = when {
+        files != null -> files
+        csv && seconds < 3 -> "Reading the rows"
+        csv -> "Suggesting categories for the rows"
         seconds < 3 -> "Saving a copy of the files"
         seconds < 45 -> "Claude is reading the transactions"
         else -> "Still working: long statements take a little longer"
     }
-    Text("$stage · ${seconds}s", style = MaterialTheme.typography.bodyMedium)
-    LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp))
+    Text("$stage · ${elapsedText(seconds)}", style = MaterialTheme.typography.bodyMedium)
+    if (files != null) {
+        LinearProgressIndicator(
+            progress = { progress.done.toFloat() / progress.total },
+            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        )
+    } else {
+        LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp))
+    }
     Text(
-        "This usually takes 10 to 60 seconds. You can leave this screen; the import carries on and waits here for review.",
+        (if (csv) "A year of rows can take a minute or two. " else "This usually takes 10 to 60 seconds. ") +
+            "You can leave this screen; the import carries on and waits here for review.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -350,12 +401,12 @@ private fun JobCard(job: ImportJob, onDismiss: () -> Unit) {
             Text(job.label.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(4.dp))
             when (val s = job.state) {
-                ImportJobState.Running -> RunningText(job.startedAt)
+                ImportJobState.Running -> RunningText(job.startedAt, job.progress, csv = job.label.contains("CSV"))
                 is ImportJobState.Failed -> {
                     Text(s.message, color = MaterialTheme.colorScheme.error)
                     TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text("Dismiss") }
                 }
-                is ImportJobState.Done -> Unit
+                is ImportJobState.Done, is ImportJobState.NeedsColumns -> Unit
             }
         }
     }
@@ -365,13 +416,16 @@ private fun JobCard(job: ImportJob, onDismiss: () -> Unit) {
 private fun PendingBatchCard(
     batch: ImportBatch,
     retrying: Boolean,
+    progress: ImportProgress?,
     hasApiKey: Boolean,
     onReview: () -> Unit,
     onRetry: () -> Unit,
+    onColumns: () -> Unit,
     onDiscard: () -> Unit,
     onSettings: () -> Unit,
 ) {
     val failed = batch.error != null
+    val csv = batch.sourceType == SourceType.CSV
     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(batch.sourceLabel.ifBlank { "Import" }, style = MaterialTheme.typography.titleMedium)
@@ -381,7 +435,16 @@ private fun PendingBatchCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             when {
-                retrying -> RunningText(remember(batch.id) { System.currentTimeMillis() })
+                retrying -> RunningText(remember(batch.id) { System.currentTimeMillis() }, progress, csv)
+                failed && csv -> {
+                    // Nothing went wrong with the file: its layout just needs a person (or Claude, once a key is set).
+                    Text(batch.error.orEmpty(), style = MaterialTheme.typography.bodyMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+                        Button(onClick = onColumns) { Text("Choose columns") }
+                        OutlinedButton(onClick = onRetry) { Text("Retry") }
+                        TextButton(onClick = onDiscard) { Text("Discard") }
+                    }
+                }
                 failed -> {
                     Text("Could not be read: ${batch.error}", color = MaterialTheme.colorScheme.error)
                     if (!hasApiKey) {

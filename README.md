@@ -3,7 +3,8 @@
 A private household spending tracker for Android (sideloaded, two phones). Its purpose is to show how
 expenses and income change over time by category and subcategory, with budget comparison as a secondary
 view. Transactions come in with as little typing as possible: banking-app screenshots and statement PDFs
-read by Claude, bank notifications, receipts, and manual entry as a fallback. Everything is stored locally
+read by Claude, CSV exports from the banks' websites read by the app itself (no key needed; good for a year
+or two at once), bank notifications, receipts, and manual entry as a fallback. Everything is stored locally
 in Room and works offline; Firebase (Google sign-in + Firestore) is optional and only used to sync the two
 phones. `CLAUDE.md` is the architecture brief.
 
@@ -66,8 +67,8 @@ Single module `app`, package `com.publabs.bigspender`:
 | Package | Contents |
 |---|---|
 | `data/` | Room entities, DAOs, `AppDatabase`, repositories (`data/repo`), first-run seed (`data/seed`) |
-| `domain/` | Pure Kotlin: HLC and per-field merge (`domain/sync`), merchant normaliser and categoriser contracts (`domain/categorize`) |
-| `ingest/` | `TransactionSource`, `CandidateTransaction`, `ImportPipeline` contracts |
+| `domain/` | Pure Kotlin: HLC and per-field merge (`domain/sync`), merchant normaliser and categoriser contracts (`domain/categorize`), CSV reading and layout inference (`domain/csv`) |
+| `ingest/` | `TransactionSource`, `CandidateTransaction`, `ImportPipeline` contracts; screenshot / PDF and CSV importers |
 | `ai/` | Contracts for the Claude features |
 | `sync/` | `SyncEngine` / `AuthRepository` contracts and the local-only defaults |
 | `ui/` | Compose shell: theme, bottom navigation, placeholder screens |
@@ -75,6 +76,24 @@ Single module `app`, package `com.publabs.bigspender`:
 The seed (four accounts, the category tree with budgets, one keyword rule per spreadsheet autofill
 keyword) is bundled from `app/src/main/assets/seed/`, a copy of `docs/sheet-seed/`. The Room schema is
 exported to `app/schemas/`.
+
+## Importing a CSV export
+
+Download the transactions of an account as CSV from the bank's website, then either open the file with
+Big Spender (from the browser's download notification or a files app), share it to Big Spender, or pick
+it under Import > CSV file. Several files can be picked at once. Nothing is sent anywhere: the rows are
+read on the phone and wait on the review screen like any other import.
+
+- The app works out the columns itself (dates, description, one signed amount or a debit / credit pair)
+  and says on the review screen how it told money in from money out, with **Flip in/out for all rows**
+  if that is wrong.
+- Rows a file shares with an earlier import, or with another file picked at the same time, are flagged
+  as duplicates and left unticked. Identical rows inside one file are kept.
+- If a layout cannot be worked out and a Claude key is set, the first few lines of the file (never the
+  whole file) are sent to Claude to ask which column is which. Without a key, or if that fails, the
+  import waits under "Waiting for you" with a **Choose columns** button.
+- Once an import is added, its layout is remembered for that account, so the next file from the same
+  bank needs no questions.
 
 ## Firebase setup
 

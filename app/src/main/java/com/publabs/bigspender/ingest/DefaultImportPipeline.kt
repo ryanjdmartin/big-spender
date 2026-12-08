@@ -91,6 +91,9 @@ class DefaultImportPipeline(
         val allAccounts = accounts.getAll()
         val knownIds = accounts.getAll(includeArchived = true).mapTo(HashSet()) { it.id }
         val hinted = AccountResolver.resolve(documentAccountHint, allAccounts)?.id
+        // Thousands of rows usually carry a handful of distinct clues (or none): resolve each once.
+        val resolvedHints = HashMap<String, String?>()
+        val exactDates = sourceType == SourceType.CSV
         val stagedDocs = documents.mapIndexed { documentIndex, document ->
             document.mapIndexed { position, c ->
                 val merchant = MerchantNormalizer.normalize(c.rawDescription)
@@ -99,7 +102,7 @@ class DefaultImportPipeline(
                     // Keeps the row's document, so refresh() can redo the between-documents comparison.
                     sortOrder = documentIndex * StagedTransaction.DOCUMENT_STRIDE + position,
                     accountId = c.accountId?.takeIf { it in knownIds }
-                        ?: AccountResolver.resolve(c.accountHint, allAccounts)?.id
+                        ?: c.accountHint?.let { hint -> resolvedHints.getOrPut(hint) { AccountResolver.resolve(hint, allAccounts)?.id } }
                         ?: hinted
                         ?: defaultAccountId,
                     accountHint = c.accountHint ?: documentAccountHint,
@@ -117,13 +120,13 @@ class DefaultImportPipeline(
         var rows = categorization.suggestForStaged(stagedDocs.flatten())
 
         if (stagedDocs.size > 1) {
-            val inBatch = DuplicateMatcher.acrossDocuments(stagedDocs.map { doc -> doc.map { it.toDedupeItem() } })
+            val inBatch = DuplicateMatcher.acrossDocuments(stagedDocs.map { doc -> doc.map { it.toDedupeItem(exactDates) } })
             rows = rows.map { row ->
                 val match = inBatch[row.id] ?: return@map row
                 row.copy(duplicateOfTransactionId = null, duplicateScore = match.score, include = false)
             }
         }
-        rows = matchAgainstDatabase(rows, resetInclude = true)
+        rows = matchAgainstDatabase(rows, resetInclude = true, exactDates = exactDates)
         return imports.createBatch(sourceType, label, rows, rawPayloadPath, keepSortOrder = true).id
     }
 
@@ -133,10 +136,10 @@ class DefaultImportPipeline(
      * that no longer repeats anything is opened up for the database comparison again. Rows that
      * stay flagged keep the user's tick; a match the user confirmed by hand is left alone.
      */
-    private fun matchAcrossDocuments(rows: List<StagedTransaction>): List<StagedTransaction> {
+    private fun matchAcrossDocuments(rows: List<StagedTransaction>, exactDates: Boolean): List<StagedTransaction> {
         val documents = rows.groupBy { it.documentIndex }.toSortedMap().values.toList()
         if (documents.size < 2) return rows
-        val inBatch = DuplicateMatcher.acrossDocuments(documents.map { doc -> doc.map { it.toDedupeItem() } })
+        val inBatch = DuplicateMatcher.acrossDocuments(documents.map { doc -> doc.map { it.toDedupeItem(exactDates) } })
         return rows.map { row ->
             val match = inBatch[row.id]
             val wasFlagged = isInBatchDuplicate(row)
@@ -163,6 +166,8 @@ class DefaultImportPipeline(
         resetInclude: Boolean,
         /** What each row was before this pass; worked out from [rows] when not given. */
         previousKinds: Map<String, StagedMatchKind>? = null,
+        /** The batch is a bank's own export (CSV): see [DedupeItem.exactDates]. */
+        exactDates: Boolean = false,
     ): List<StagedTransaction> {
         val open = rows.filter { !isInBatchDuplicate(it) && !isUserConfirmedMatch(it) && it.accountId != null }
         val previous = previousKinds ?: if (resetInclude) emptyMap() else kindsOf(rows)
@@ -173,14 +178,14 @@ class DefaultImportPipeline(
             val stored = transactions.query(TransactionFilter(from = from, to = to, limit = Int.MAX_VALUE))
             val storedById = stored.associateBy { it.id }
             val claimed = rows.filter { isUserConfirmedMatch(it) }.mapNotNullTo(HashSet()) { it.duplicateOfTransactionId }
-            val items = open.map { it.toDedupeItem() }
+            val items = open.map { it.toDedupeItem(exactDates) }
 
             val provisional = stored.filter { it.provisional && it.id !in claimed }.map { it.toDedupeItem() }
             val merges = DuplicateMatcher.matchOneToOne(items, provisional, MIN_PROVISIONAL_SCORE, ProvisionalMatcher::score)
             merges.values.forEach { matches[it.candidateKey] = storedById.getValue(it.matchedKey) to it.score }
 
             val settled = stored.filter { !it.provisional }.map { it.toDedupeItem() }
-            val duplicates = DuplicateMatcher.matchOneToOne(items.filter { it.key !in merges }, settled)
+            val duplicates = DuplicateMatcher.matchOneToOne(items.filter { it.key !in merges }, settled, exactAmountOnly = true)
             // A detected score stays under CONFIRMED_SCORE, which marks a match the user confirmed.
             duplicates.values.forEach {
                 matches[it.candidateKey] = storedById.getValue(it.matchedKey) to it.score.coerceAtMost(MAX_DETECTED_SCORE)
@@ -226,8 +231,9 @@ class DefaultImportPipeline(
             val merchant = MerchantNormalizer.normalize(row.rawDescription)
             row.copy(merchant = merchant.display, normalizedMerchant = merchant.key)
         }
-        val suggested = matchAcrossDocuments(categorization.suggestForStaged(rows))
-        imports.upsertStaged(matchAgainstDatabase(suggested, resetInclude = false, previousKinds = before))
+        val exactDates = imports.getBatch(batchId)?.sourceType == SourceType.CSV
+        val suggested = matchAcrossDocuments(categorization.suggestForStaged(rows), exactDates)
+        imports.upsertStaged(matchAgainstDatabase(suggested, resetInclude = false, previousKinds = before, exactDates = exactDates))
     }
 
     /** Asks Claude for the rows without a suggestion. Returns how many rows received one. */
@@ -264,6 +270,19 @@ class DefaultImportPipeline(
     /** Sets the account of every row in the batch (the usual fix when a screenshot named none). */
     suspend fun setBatchAccount(batchId: String, accountId: String) {
         imports.upsertStaged(imports.getStaged(batchId).map { it.copy(accountId = accountId) })
+        refresh(batchId)
+    }
+
+    /**
+     * Swaps money in and money out for every row of one document of the batch (a CSV file whose
+     * sign convention was guessed the wrong way round), then re-runs suggestions and detection.
+     */
+    suspend fun flipDirections(batchId: String, documentIndex: Int) {
+        val rows = imports.getStaged(batchId).filter { it.documentIndex == documentIndex }
+        if (rows.isEmpty()) return
+        imports.upsertStaged(
+            rows.map { it.copy(direction = if (it.direction == Direction.EXPENSE) Direction.INCOME else Direction.EXPENSE) },
+        )
         refresh(batchId)
     }
 

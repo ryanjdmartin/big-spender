@@ -107,10 +107,22 @@ class AppContainer(
         afterCommit = { from, to -> reconciliationService.runForRange(from, to) },
     )
 
-    /** Screenshot / PDF import from the picker or the share target. */
+    private val importPayloads = com.publabs.bigspender.ingest.ImportPayloads(appContext)
+
+    /** CSV layouts that worked, per account (kept in the household settings). */
+    val csvMappings = com.publabs.bigspender.ingest.CsvMappingStore(settings)
+
+    /** Bank CSV exports, read in code; Claude is only asked about a layout that could not be inferred. */
+    val csvImporter = com.publabs.bigspender.ingest.CsvImporter(
+        importPayloads, importPipeline, imports, accounts, csvMappings,
+    ) { ai.csvLayoutAdvisor }
+
+    /** File import from the pickers, "Open with" and the share target: screenshots, PDFs and CSV exports. */
     val documentImporter = com.publabs.bigspender.ingest.DocumentImporter(
         appContext,
         com.publabs.bigspender.ingest.ScreenshotPdfSource({ ai.documentExtractor }, accounts),
+        csvImporter,
+        importPayloads,
         importPipeline,
         imports,
     )

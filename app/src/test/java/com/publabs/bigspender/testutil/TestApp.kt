@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.publabs.bigspender.AppContainer
 import com.publabs.bigspender.ai.AccountContext
 import com.publabs.bigspender.ai.AiServices
+import com.publabs.bigspender.ai.CsvLayoutAdvisor
 import com.publabs.bigspender.ai.DocumentExtractor
 import com.publabs.bigspender.ai.DocumentInput
 import com.publabs.bigspender.ai.ExtractionResult
@@ -91,6 +92,7 @@ class TestApp {
         categorizer: AiCategorizer? = null,
         extractor: DocumentExtractor? = null,
         advisor: ReconciliationAdvisor? = null,
+        layout: CsvLayoutAdvisor? = null,
     ) {
         val none = AiServices.notConfigured()
         app.ai = AiServices(
@@ -99,6 +101,7 @@ class TestApp {
             receiptSplitter = none.receiptSplitter,
             reconciliationAdvisor = advisor ?: none.reconciliationAdvisor,
             spendingChat = none.spendingChat,
+            csvLayoutAdvisor = layout ?: none.csvLayoutAdvisor,
         )
     }
 }

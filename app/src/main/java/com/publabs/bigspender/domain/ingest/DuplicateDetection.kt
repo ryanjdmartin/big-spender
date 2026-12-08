@@ -3,6 +3,7 @@ package com.publabs.bigspender.domain.ingest
 import com.publabs.bigspender.data.entity.StagedTransaction
 import com.publabs.bigspender.data.entity.Transaction
 import com.publabs.bigspender.data.model.Direction
+import com.publabs.bigspender.data.model.SourceType
 import com.publabs.bigspender.domain.categorize.MerchantNormalizer
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
@@ -18,13 +19,20 @@ data class DedupeItem(
     val direction: Direction,
     val rawDescription: String,
     val normalizedMerchant: String = MerchantNormalizer.normalize(rawDescription).key,
+    /**
+     * True for a row from a bank's own CSV export. Two such rows are the same transaction only on
+     * the same date: the next export repeats a row exactly, whereas a screenshot may show the
+     * purchase date and a statement the posting date. Without this, the daily coffee of the last
+     * days of one month's file would be taken for the first days of the next month's.
+     */
+    val exactDates: Boolean = false,
 )
 
 fun Transaction.toDedupeItem() =
-    DedupeItem(id, accountId, date, postedDate, amountCents, direction, rawDescription, normalizedMerchant)
+    DedupeItem(id, accountId, date, postedDate, amountCents, direction, rawDescription, normalizedMerchant, sourceType == SourceType.CSV)
 
-fun StagedTransaction.toDedupeItem() =
-    DedupeItem(id, accountId, date, postedDate, amountCents, direction, rawDescription, normalizedMerchant)
+fun StagedTransaction.toDedupeItem(exactDates: Boolean = false) =
+    DedupeItem(id, accountId, date, postedDate, amountCents, direction, rawDescription, normalizedMerchant, exactDates)
 
 /** Pure scoring of "are these two the same bank transaction?". */
 object DuplicateScorer {
@@ -67,11 +75,12 @@ object DuplicateScorer {
 
     /**
      * 0 unless the rows share account, direction and exact amount and are at most
-     * [DATE_WINDOW_DAYS] apart; otherwise 0.6 x description similarity + 0.4 x date closeness.
+     * [DATE_WINDOW_DAYS] apart (on the same date, when both are [DedupeItem.exactDates]); otherwise 0.6 x description similarity + 0.4 x date closeness.
      */
     fun score(a: DedupeItem, b: DedupeItem): Float {
         if (a.accountId == null || a.accountId != b.accountId) return 0f
         if (a.amountCents != b.amountCents || a.direction != b.direction) return 0f
+        if (a.exactDates && b.exactDates && a.date != b.date) return 0f
         val days = daysApart(a, b)
         if (days > DATE_WINDOW_DAYS) return 0f
         val closeness = 1f - days.toFloat() / (DATE_WINDOW_DAYS + 1)
@@ -100,19 +109,27 @@ object DuplicateMatcher {
     /**
      * Greedy best-score-first assignment of [candidates] to [existing]; each existing row is used
      * by at most one candidate. Only pairs scoring at least [threshold] under [scorer] count.
+     *
+     * @param exactAmountOnly the [scorer] gives 0 to rows of different amounts (as
+     *   [DuplicateScorer.score] does): rows are then only compared with rows of their own amount,
+     *   which keeps thousands of rows against thousands of stored ones from being all-pairs work.
      */
     fun matchOneToOne(
         candidates: List<DedupeItem>,
         existing: List<DedupeItem>,
         threshold: Float = DuplicateScorer.DUPLICATE_THRESHOLD,
         scorer: (DedupeItem, DedupeItem) -> Float = DuplicateScorer::score,
+        exactAmountOnly: Boolean = false,
     ): Map<String, DuplicateMatch> {
         if (candidates.isEmpty() || existing.isEmpty()) return emptyMap()
         class Pair(val c: Int, val e: Int, val score: Float)
 
         val pairs = ArrayList<Pair>()
+        val everyIndex = existing.indices.toList()
+        val byAmount: Map<Long, List<Int>>? = if (exactAmountOnly) everyIndex.groupBy { existing[it].amountCents } else null
         candidates.forEachIndexed { ci, c ->
-            existing.forEachIndexed { ei, e ->
+            for (ei in if (byAmount != null) byAmount[c.amountCents].orEmpty() else everyIndex) {
+                val e = existing[ei]
                 if (c.key != e.key) {
                     val s = scorer(c, e)
                     if (s >= threshold) pairs += Pair(ci, ei, s)
@@ -142,7 +159,7 @@ object DuplicateMatcher {
         val out = LinkedHashMap<String, DuplicateMatch>()
         val kept = ArrayList<DedupeItem>()
         for (document in documents) {
-            val matches = matchOneToOne(document, kept)
+            val matches = matchOneToOne(document, kept, exactAmountOnly = true)
             out.putAll(matches)
             kept += document.filter { it.key !in matches }
         }
@@ -179,6 +196,8 @@ object ProvisionalMatcher {
         if (candidate.accountId == null || candidate.accountId != provisional.accountId) return 0f
         if (candidate.direction != provisional.direction) return 0f
         val days = DuplicateScorer.daysApart(candidate, provisional)
+        // The cheap test first: nearly every pair of a long statement and an alert fails it.
+        if (days > maxOf(DuplicateScorer.DATE_WINDOW_DAYS, NEAR_DATE_WINDOW_DAYS)) return 0f
         val similarity = DuplicateScorer.descriptionSimilarity(candidate, provisional)
         if (candidate.amountCents == provisional.amountCents) {
             if (days > DuplicateScorer.DATE_WINDOW_DAYS) return 0f

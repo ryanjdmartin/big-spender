@@ -6,6 +6,7 @@ import com.publabs.bigspender.domain.categorize.AiCategorizer
 import com.publabs.bigspender.domain.categorize.AiCategoryResult
 import com.publabs.bigspender.domain.categorize.CategoryOption
 import com.publabs.bigspender.domain.categorize.UncategorizedItem
+import com.publabs.bigspender.domain.csv.CsvMapping
 import com.publabs.bigspender.ingest.CandidateTransaction
 import java.time.LocalDate
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -72,6 +73,28 @@ interface DocumentExtractor {
             label = results.firstNotNullOfOrNull { it.label },
         )
     }
+}
+
+/** The first records of a CSV export (preamble, header and a handful of rows), cell by cell. */
+class CsvLayoutSample(
+    val records: List<List<String>>,
+    /** "credit card", "bank account" or null when the account is not known yet. */
+    val accountKind: String? = null,
+)
+
+data class CsvLayoutAdvice(
+    /** Which column is which (unflipped; the caller settles the direction of amounts). */
+    val mapping: CsvMapping,
+    /** For a single amount column: whether a positive number is spending, when the sample shows it. */
+    val positiveIsExpense: Boolean? = null,
+)
+
+/**
+ * Says which column of a CSV export holds what, from a small sample, when `domain/csv` could not
+ * tell. It never sees the whole file and never reads amounts: rows are parsed in code.
+ */
+interface CsvLayoutAdvisor {
+    suspend fun advise(sample: CsvLayoutSample): CsvLayoutAdvice
 }
 
 /** Receipt lines that belong to one subcategory, e.g. the grocery part of a Walmart receipt. */
@@ -152,7 +175,7 @@ interface SpendingChat {
     suspend fun ask(question: String, history: List<ChatTurn>): ChatAnswer
 }
 
-enum class AiFeature { CATEGORIZE, EXTRACT, RECEIPT, RECONCILE, CHAT }
+enum class AiFeature { CATEGORIZE, EXTRACT, RECEIPT, RECONCILE, CHAT, CSV_LAYOUT }
 
 /** Tokens used by one feature since the counters were last reset. */
 data class AiFeatureUsage(
@@ -200,6 +223,9 @@ class AiServices(
     val receiptSplitter: ReceiptSplitter,
     val reconciliationAdvisor: ReconciliationAdvisor,
     val spendingChat: SpendingChat,
+    val csvLayoutAdvisor: CsvLayoutAdvisor = object : CsvLayoutAdvisor {
+        override suspend fun advise(sample: CsvLayoutSample): CsvLayoutAdvice = throw AiNotConfiguredException()
+    },
     val usage: AiUsage = AiUsage.None,
     private val connectionTest: suspend () -> Result<String> = { Result.failure(AiNotConfiguredException()) },
 ) {

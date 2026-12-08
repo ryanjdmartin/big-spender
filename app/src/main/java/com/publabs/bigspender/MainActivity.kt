@@ -33,8 +33,9 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Screenshots / PDFs shared from another app: the import starts at once in the app scope
-     * (the share's read permission does not outlive this task) and the Import tab is shown.
+     * Screenshots, PDFs and CSV exports shared from another app or opened with Big Spender: the
+     * import starts at once in the app scope (the read permission that comes with the intent does
+     * not outlive this task) and the Import tab is shown.
      */
     private fun handleShare(intent: Intent?) {
         if (intent == null || !ShareIntentParser.isShare(intent)) return

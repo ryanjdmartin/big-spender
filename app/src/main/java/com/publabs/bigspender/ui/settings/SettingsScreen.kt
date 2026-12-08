@@ -431,6 +431,7 @@ private val FEATURE_NAMES = mapOf(
     AiFeature.RECEIPT to "Receipts",
     AiFeature.RECONCILE to "Reconciliation",
     AiFeature.CHAT to "Chat",
+    AiFeature.CSV_LAYOUT to "CSV column layouts",
 )
 
 private fun count(value: Long): String = NumberFormat.getIntegerInstance(Locale.CANADA).format(value)

@@ -24,6 +24,11 @@ object ImportRoutes {
     const val REVIEW = "import/review/{batchId}"
     fun review(batchId: String) = "import/review/${Uri.encode(batchId)}"
 
+    /** Choosing which column of a CSV file is which, for a batch whose layout could not be worked out. */
+    const val COLUMNS = "import/columns/{batchId}?file={file}"
+    fun columns(batchId: String, file: Int? = null) =
+        "import/columns/${Uri.encode(batchId)}" + if (file == null) "" else "?file=$file"
+
     /** Bank alert capture: access status and the captured-alerts list. */
     const val ALERTS = "import/alerts"
 
@@ -41,6 +46,7 @@ fun NavGraphBuilder.importGraph(nav: NavHostController) {
     composable(ImportRoutes.HOME) {
         ImportHomeScreen(
             onReview = { nav.navigate(ImportRoutes.review(it)) },
+            onColumns = { nav.navigate(ImportRoutes.columns(it)) { launchSingleTop = true } },
             onReceipt = { nav.navigate(ImportRoutes.receiptSplit()) },
             onAlerts = { nav.navigate(ImportRoutes.ALERTS) },
             onSettings = { nav.navigate(Routes.SETTINGS) },
@@ -55,6 +61,25 @@ fun NavGraphBuilder.importGraph(nav: NavHostController) {
                 nav.switchTab(Routes.TRANSACTIONS)
             },
             onSettings = { nav.navigate(Routes.SETTINGS) },
+            onColumns = { file -> nav.navigate(ImportRoutes.columns(entry.arguments?.getString("batchId").orEmpty(), file)) },
+        )
+    }
+    composable(
+        ImportRoutes.COLUMNS,
+        arguments = listOf(
+            navArgument("batchId") { type = NavType.StringType },
+            navArgument("file") {
+                type = NavType.IntType
+                defaultValue = -1
+            },
+        ),
+    ) { entry ->
+        CsvColumnsScreen(
+            batchId = entry.arguments?.getString("batchId").orEmpty(),
+            file = entry.arguments?.getInt("file")?.takeIf { it >= 0 },
+            onBack = { nav.popBackStack() },
+            // The import is staged again as a new batch; the Import screen opens its review when it is ready.
+            onStarted = { nav.popBackStack(ImportRoutes.HOME, inclusive = false) },
         )
     }
     composable(ImportRoutes.ALERTS) { BankAlertsScreen(onBack = { nav.popBackStack() }) }
@@ -109,17 +134,18 @@ fun PendingNavigationEffect(nav: NavHostController) {
     }
 }
 
-/** Entry point for the share target: starts the import and brings the Import tab forward. */
+/** Entry point for the share target and "Open with": starts the import and brings the Import tab forward. */
 object ShareImport {
     fun handle(container: AppContainer, shared: SharedContent?) {
         val coordinator = ImportCoordinator.of(container)
         if (shared == null) {
-            coordinator.reportFailure("Shared files", "Nothing usable was shared. Big Spender reads images and PDFs.")
+            coordinator.reportFailure("Shared files", "Nothing usable was shared. Big Spender reads images, PDFs and CSV files.")
         } else {
             val pdfs = shared.mimeTypes.count { it == "application/pdf" }
+            val images = shared.mimeTypes.count { it?.startsWith("image/") == true }
             val label = when {
                 shared.documents.size == 1 && pdfs == 1 -> "Shared PDF"
-                pdfs == 0 -> plural(shared.documents.size, "shared screenshot")
+                images == shared.documents.size -> plural(shared.documents.size, "shared screenshot")
                 else -> plural(shared.documents.size, "shared file")
             }
             coordinator.start(shared.uris, shared.mimeTypes, label)

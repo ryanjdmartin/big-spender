@@ -1,7 +1,11 @@
 package com.publabs.bigspender.domain.sync
 
 import com.publabs.bigspender.data.entity.Transaction
+import com.publabs.bigspender.data.entity.Account
+import com.publabs.bigspender.data.model.AccountType
+import com.publabs.bigspender.data.model.CategorySource
 import com.publabs.bigspender.data.model.Direction
+import com.publabs.bigspender.data.model.SourceType
 import java.time.LocalDate
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -211,5 +215,36 @@ class FieldMergeTest {
         assertEquals(5L, decoded.amountCents)
         assertEquals(Direction.EXPENSE, decoded.direction)
         assertFalse(decoded.dirty)
+    }
+
+    @Test
+    fun `an enum value this build does not know falls back instead of losing the row`() {
+        val codec = SyncCodec(Transaction.serializer())
+        val written = codec.encode(
+            Transaction(id = "t3", accountId = "acct", date = LocalDate.of(2026, 3, 14), amountCents = 999, rawDescription = "EXAMPLE SHOP",
+                sourceType = SourceType.CSV, categorySource = CategorySource.RULE),
+        )
+        // As a newer build would have written it: a source type and a direction that do not exist here.
+        val fromTheFuture = kotlinx.serialization.json.JsonObject(
+            written + mapOf("sourceType" to s("CARRIER_PIGEON"), "direction" to s("TRANSFER"), "categorySource" to JsonPrimitive(7)),
+        )
+        val decoded = codec.decode(fromTheFuture)
+        assertEquals("t3", decoded.id)
+        assertEquals(999L, decoded.amountCents)
+        assertEquals("EXAMPLE SHOP", decoded.rawDescription)
+        // Each falls back to the property's default; everything else is kept.
+        assertEquals(Transaction().sourceType, decoded.sourceType)
+        assertEquals(Transaction().direction, decoded.direction)
+        assertEquals(Transaction().categorySource, decoded.categorySource)
+        // Known values are untouched.
+        assertEquals(SourceType.CSV, codec.decode(written).sourceType)
+        assertEquals(CategorySource.RULE, codec.decode(written).categorySource)
+
+        val accounts = SyncCodec(Account.serializer())
+        val account = accounts.decode(
+            kotlinx.serialization.json.JsonObject(accounts.encode(Account(id = "a1", name = "Somewhere")) + ("type" to s("LINE_OF_CREDIT"))),
+        )
+        assertEquals("Somewhere", account.name)
+        assertEquals(AccountType.OTHER, account.type)
     }
 }

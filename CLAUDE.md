@@ -36,8 +36,8 @@ The thing that killed previous attempts was data entry, so every design choice f
 | Package | Owns |
 |---|---|
 | `data/` | Room entities, DAOs, database, repositories, seed data |
-| `domain/` | Pure Kotlin logic, no Android imports: categorisation engine, dedupe, reconciliation detectors, exclusion rules, report aggregation. Unit-tested on the JVM |
-| `ingest/` | Transaction sources: screenshot/PDF via Claude, bank notification listener, manual entry; the import staging/review pipeline. `TransactionSource` is the plug-in point (open banking would be a future source) |
+| `domain/` | Pure Kotlin logic, no Android imports: categorisation engine, dedupe, CSV reading and layout inference (`domain/csv`), reconciliation detectors, exclusion rules, report aggregation. Unit-tested on the JVM |
+| `ingest/` | Transaction sources: screenshot/PDF via Claude, bank CSV exports read by code (`CsvImporter`), bank notification listener, manual entry; the import staging/review pipeline. `TransactionSource` is the plug-in point (open banking would be a future source) |
 | `ai/` | Claude client and features: categorisation, document extraction, receipt splitting, ask-your-data chat, reconciliation hints |
 | `sync/` | Firebase auth, household membership, Firestore sync engine, per-field merge, secret-gift private collection, `firestore.rules` |
 | `ui/` | Compose screens, navigation, theme, view models |
@@ -48,7 +48,13 @@ The thing that killed previous attempts was data entry, so every design choice f
 - **Categories**: two-level (category > subcategory), kind EXPENSE or INCOME, optional monthly budget per subcategory. Seeded on first run from `app/src/main/assets/seed/` (a copy of `docs/sheet-seed/`; a test checks they match) with deterministic ids, so two phones that seed separately merge instead of duplicating.
 - **Categorisation order**: (1) manual choice on the transaction, (2) learned merchant index (normalised merchant -> subcategory, written whenever a user categorises by hand), (3) keyword/regex rules (seeded from the sheet's autofill keywords), (4) Claude, whose answers are cached in the merchant index marked as AI so they can be reviewed.
 - **Imports are staged**: every source produces a batch of candidate transactions that the user reviews before commit. Dedupe runs against existing rows (same account, amount, date within a few days, similar description). A notification-captured transaction is provisional and gets merged with the statement row when that arrives.
-- **Data entry paths** (all end in a staged batch): screenshots / PDFs picked or shared (`DocumentImporter.importUris`); bank notifications; receipts; manual entry. A failed extraction keeps its files in `filesDir/imports/<id>/` for Retry.
+- **Data entry paths** (all end in a staged batch): screenshots / PDFs picked or shared, read by Claude; bank CSV exports picked, shared or opened with the app, read by code; bank notifications; receipts; manual entry. All files enter through `DocumentImporter.importUris`, which routes by content (`ContentSniffer`: PDF / image magic bytes, otherwise text means CSV), never by the declared MIME type. A failed extraction, and a CSV whose columns need choosing, keeps its files in `filesDir/imports/<id>/` for Retry.
+- **CSV import** (`domain/csv` + `ingest/CsvImporter`): rows are parsed deterministically (`CsvReader`, `CsvDateFormat`, `CsvMoney`, `CsvRows`); Claude never sees or produces a row.
+  - The layout (`CsvMapping`) comes from, in order: the user's choice for this import; a mapping remembered for the file's signature; `CsvAnalyzer` (header names checked against content, else column profiling); the fast model shown only the preamble and first 8 rows (`ClaudeCsvLayoutAdvisor`, an answer that does not fit the file is discarded); else the manual columns screen, with the import parked as a failed batch (`ImportOutcome.needsColumns`).
+  - Bank profiles (`CsvProfiles`) are data and never say where columns are: they only add an account guess and, for a single amount column, which sign is spending. They are from memory and third-party descriptions, not verified against real exports, so inference must keep working without them.
+  - Sign rule (`CsvRows`, `CsvSigns`): CR/DR suffix, then a debit/credit type column, then which column of a pair, then the sign (negative is money out); `CsvMapping.flipped` inverts the result for a whole file. When header names do not settle it: a running-balance column decides exactly, else the account type and a majority check (a file that would be mostly income is flipped with a warning). The review screen states the rule per file and offers "Flip in/out for all rows".
+  - One file is one document of the batch. CSV rows are duplicates of other CSV rows only on the same date (`DedupeItem.exactDates`), so a daily purchase is not swallowed by yesterday's; against screenshot / alert / manual rows the usual date window applies. Identical rows inside one file are kept.
+  - `csv.json` beside the saved files holds each file's name, mapping, account and signature. On commit (`CsvImporter.commitRemembering`) the mapping is remembered per account and signature (header names, or delimiter + column shape when there is no header) in `HouseholdSettings.extras` under `csvMappings`, so it syncs to the other phone.
 - **Exclusions**: a transaction can be excluded from totals (shared, for decluttering) by hand or by an exclusion rule (pattern on description, e.g. monthly account fees). Re-including a rule-excluded row by hand sets `exclusionOverridden`, which every rule run respects (`ExclusionService.setManuallyExcluded` / `followRules`).
 - **Secret gifts**: a transaction marked secret is invisible on the partner's phone and absent from their totals until the owner reveals it or a reveal date passes. Enforced by storing it in a per-user private Firestore collection, not just by UI filtering. A daily WorkManager job (`sync/SecretRevealWorker`) processes reveal dates when the app is not opened.
 - **Reconciliation**: detectors propose links (internal transfer between own accounts, credit-card payment from chequing to card, reimbursement such as a Manulife deposit against an earlier health expense). High-confidence links are applied automatically and logged; lower-confidence ones become suggestions the user confirms or rejects. Every applied link can be undone from the log. Linked transfer/payment legs are left out of spending and income totals; a reimbursement nets against the expense it repays.
@@ -64,6 +70,8 @@ The thing that killed previous attempts was data entry, so every design choice f
 - The sync engine works through `AppContainer.syncStores` (`SyncStore`: `getDirty`, `markClean`, `applyRemote`).
 - Schema changes: bump `AppDatabase.version`, add a migration, commit the new file under `app/schemas/`, and give new
   entity properties a default value so older documents still decode.
+- New enum constants: `SyncCodec.decode` replaces a constant this build does not know with the property's default (so an
+  older app keeps receiving rows a newer one wrote), which is one more reason every synced enum property needs a default.
 - Services that later work replaces (`auth`, `syncEngine`, `ai`) are `var`s on `AppContainer` with local-only defaults.
 
 ## Claude API rules (`ai/`)
@@ -72,6 +80,7 @@ The thing that killed previous attempts was data entry, so every design choice f
   settings: fast (`claude-haiku-5-5`) for categorisation, smart (`claude-opus-5-5`) for everything else.
 - Current models reject `temperature`/`top_p`, thinking budgets and forced `tool_choice`. Single-shot features get JSON via
   `output_config.format` (`Schema` helper); set `effort` explicitly; read content blocks by type (thinking blocks come first).
+  The CSV layout question also uses the fast model, at low effort.
 - The model reads and judges; code does the arithmetic. Amounts cross the API as printed text and are parsed to cents in
   code; ids cross as short codes (S1, M1, R1). Chat figures come only from `SpendingToolbox` results.
 - Chat totals are `domain/report` totals: `SpendingToolbox` reads `ReportData` from `container.reports` and only relabels groups.

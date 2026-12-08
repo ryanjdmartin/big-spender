@@ -50,6 +50,7 @@ object ClaudeAiServices {
             receiptSplitter = ClaudeReceiptSplitter(client, preparer),
             reconciliationAdvisor = ClaudeReconciliationAdvisor(client),
             spendingChat = ClaudeSpendingChat(client, RepositorySpendingData(container), today),
+            csvLayoutAdvisor = ClaudeCsvLayoutAdvisor(client),
             usage = usage,
             connectionTest = { client.testConnection() },
         )

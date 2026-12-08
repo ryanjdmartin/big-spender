@@ -442,6 +442,7 @@ private fun FactsSection(tx: Transaction) {
                 SourceType.MANUAL -> "Typed in"
                 SourceType.RECEIPT -> "Receipt"
                 SourceType.OPEN_BANKING -> "Bank connection"
+                SourceType.CSV -> "Bank CSV export"
             },
         )
     }

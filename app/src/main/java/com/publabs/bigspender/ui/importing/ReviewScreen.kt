@@ -79,6 +79,8 @@ fun ReviewScreen(
     onBack: () -> Unit,
     onViewTransactions: () -> Unit,
     onSettings: () -> Unit,
+    /** Opens the columns screen for a file of a CSV import. */
+    onColumns: (Int) -> Unit = {},
 ) {
     val vm = containerViewModel { ReviewViewModel(it, batchId) }
     val state by vm.state.collectAsStateWithLifecycle()
@@ -145,6 +147,11 @@ fun ReviewScreen(
                 state.rows.isEmpty() -> Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("No transactions were found in this document.", style = MaterialTheme.typography.bodyLarge)
                     state.warnings.forEach { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    if (state.signNotes.isNotEmpty()) {
+                        OutlinedButton(onClick = { onColumns(state.signNotes.first().index) }, modifier = Modifier.padding(top = 16.dp)) {
+                            Text("Choose columns")
+                        }
+                    }
                     OutlinedButton(onClick = { confirmDiscard = true }, modifier = Modifier.padding(top = 16.dp)) { Text("Discard import") }
                 }
                 else -> ReviewList(
@@ -158,6 +165,8 @@ fun ReviewScreen(
                     onClearMatch = vm::clearMatch,
                     onSuggest = vm::suggestWithAi,
                     onSettings = onSettings,
+                    onFlip = vm::flip,
+                    onColumns = onColumns,
                 )
             }
         }
@@ -293,6 +302,8 @@ private fun ReviewList(
     onClearMatch: (String) -> Unit,
     onSuggest: () -> Unit,
     onSettings: () -> Unit,
+    onFlip: (Int) -> Unit,
+    onColumns: (Int) -> Unit,
 ) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item(key = "account") {
@@ -322,6 +333,27 @@ private fun ReviewList(
                 }
                 if (state.accounts.isEmpty()) {
                     Text("No accounts exist yet. Add one under More > Accounts.", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+        if (state.signNotes.isNotEmpty()) {
+            item(key = "signs") {
+                val several = state.signNotes.size > 1
+                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 4.dp)) {
+                        state.signNotes.forEach { note ->
+                            Text(
+                                if (several) "${note.fileName}: ${note.text}" else note.text,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = { onFlip(note.index) }, enabled = state.busy == null) {
+                                    Text("Flip in/out for all rows")
+                                }
+                                TextButton(onClick = { onColumns(note.index) }, enabled = state.busy == null) { Text("Columns") }
+                            }
+                        }
+                    }
                 }
             }
         }
