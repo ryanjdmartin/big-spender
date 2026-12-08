@@ -5,7 +5,8 @@ import com.publabs.bigspender.data.repo.CategoryWithSubcategories
 
 /** A subcategory as the review and receipt chips show it. */
 data class SubcategoryLabel(val id: String, val category: String, val name: String, val kind: CategoryKind) {
-    val path: String get() = "$category > $name"
+    /** "Food › Grocery", the separator used everywhere else (see `CategoryLookup.path`). */
+    val path: String get() = "$category › $name"
 }
 
 fun List<CategoryWithSubcategories>.toLabels(): List<SubcategoryLabel> = flatMap { node ->
