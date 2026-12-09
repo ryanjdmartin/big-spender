@@ -118,4 +118,22 @@ class NotificationParserTest {
         assertEquals(999L, parsed.amountCents)
         assertEquals("STREAMING CO", parsed.merchant)
     }
+
+    @Test
+    fun `CIBC card alert with no verb is a purchase`() {
+        val parsed = NotificationParsers.parse(Institution.CIBC, "", "CIBC Dividend Visa Card, 1234 PAYPAL * ABCD1234 $35.12")!!
+        assertEquals(3512L, parsed.amountCents)
+        assertEquals(Direction.EXPENSE, parsed.direction)
+        assertEquals("PAYPAL * ABCD1234", parsed.merchant)
+        assertEquals("1234", parsed.last4)
+        assertEquals("cibc-card-purchase", parsed.matchedBy)
+
+        val big = NotificationParsers.parse(Institution.CIBC, "", "CIBC Dividend Visa Card, 1234 FARM BOY #36 $1,204.50")!!
+        assertEquals(120450L, big.amountCents)
+        assertEquals("FARM BOY #36", big.merchant)
+
+        val credit = NotificationParsers.parse(Institution.CIBC, "", "CIBC Dividend Visa Card, 1234 SOME SHOP -$20.00")!!
+        assertEquals(Direction.INCOME, credit.direction)
+        assertEquals("SOME SHOP", credit.merchant)
+    }
 }

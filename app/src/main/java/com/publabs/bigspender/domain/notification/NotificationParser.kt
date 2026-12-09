@@ -67,7 +67,8 @@ class PatternNotificationParser(private val patterns: List<NotificationPattern>)
                 val match = pattern.regex.find(source) ?: continue
                 val cents = parseCents(match.groups["amount"]?.value) ?: continue
                 val merchant = runCatching { match.groups["merchant"]?.value }.getOrNull()?.let(::cleanMerchant)
-                return ParsedNotification(cents, pattern.direction, merchant, last4, pattern.name)
+                val ownLast4 = runCatching { match.groups["last4"]?.value }.getOrNull()
+                return ParsedNotification(cents, pattern.direction, merchant, ownLast4 ?: last4, pattern.name)
             }
         }
 
@@ -186,12 +187,26 @@ class PatternNotificationParser(private val patterns: List<NotificationPattern>)
 }
 
 /**
- * Parser per institution. Each bank has its own (so far empty) pattern list that is tried before
+ * Parser per institution. Each bank has its own pattern list (empty until a real alert is seen) that is tried before
  * the generic wordings: when real alert texts are collected in `captured_notifications`, add the
  * exact shapes there.
  */
 object NotificationParsers {
-    val CIBC_PATTERNS: List<NotificationPattern> = emptyList()
+    /**
+     * CIBC card alerts have no verb, just card name, last four digits, merchant and amount:
+     * "CIBC Dividend Visa Card, 1234 SOME MERCHANT $35.12" (seen on a real phone, December 2026).
+     * The credit form with a minus sign is a guess at how a refund would look.
+     */
+    val CIBC_PATTERNS: List<NotificationPattern> = listOf(
+        NotificationPattern.of(
+            "cibc-card-credit", Direction.INCOME,
+            "^CIBC\\b[^,]*,\\s*(?<last4>\\d{4})\\s+(?<merchant>\\S.*?)\\s+-\\s?{amount}\\s*$",
+        ),
+        NotificationPattern.of(
+            "cibc-card-purchase", Direction.EXPENSE,
+            "^CIBC\\b[^,]*,\\s*(?<last4>\\d{4})\\s+(?<merchant>\\S.*?)\\s+{amount}\\s*$",
+        ),
+    )
     val BMO_PATTERNS: List<NotificationPattern> = emptyList()
     val TD_PATTERNS: List<NotificationPattern> = emptyList()
     val SCOTIABANK_PATTERNS: List<NotificationPattern> = emptyList()
