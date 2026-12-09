@@ -42,6 +42,9 @@ class MerchantNormalizerTest {
     fun `processor prefixes are stripped`() {
         check("SP FRESH BOX MARKET", "Fresh Box Market", "fresh box market")
         check("SQ *JOE'S COFFEE", "Joe's Coffee", "joes coffee")
+        // Only a reference code after the processor: the processor is the merchant.
+        check("PAYPAL * ABCD1234", "PayPal", "paypal")
+        check("PAYPAL *EXAMPLESHOP", "Exampleshop", "exampleshop")
         check("SQ*CORNER STAND", "Corner Stand", "corner stand")
         check("TST* EXAMPLE DINER", "Example Diner", "example diner")
     }

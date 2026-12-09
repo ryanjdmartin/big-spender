@@ -58,6 +58,15 @@ object MerchantNormalizer {
         var s = input
         PROCESSOR_PREFIX.find(s)?.let { m ->
             val rest = s.substring(m.range.last + 1).trim()
+            // "PAYPAL * TFSAR8UJ": nothing but a reference code follows, so the processor is the
+            // only name there is.
+            if (' ' !in rest && looksLikeReference(rest)) {
+                return when (m.value.trim().trimEnd('*').trim().uppercase()) {
+                    "SQ" -> "Square"
+                    "TST" -> "Toast"
+                    else -> "PayPal"
+                }
+            }
             if (rest.isNotEmpty()) s = rest
         }
         // Shopify descriptors: upper-case "SP " followed by the shop name.
