@@ -104,6 +104,29 @@ class ImportPipelineTest {
     }
 
     @Test
+    fun `committing one import re-checks the others still waiting for review`() = runBlocking<Unit> {
+        // A screenshot and a CSV covering the same purchase are both staged before either is added.
+        val first = pipeline.stage(
+            listOf(t.candidate("FARM BOY #36 GUELPH ON", 4_567, "2026-03-02", account = t.visa)),
+            SourceType.SCREENSHOT, "Screenshot",
+        )
+        val second = pipeline.stage(
+            listOf(
+                t.candidate("FARM BOY #36 GUELPH ON", 4_567, "2026-03-02", account = t.visa),
+                t.candidate("SOMEWHERE ELSE", 999, "2026-03-02", account = t.visa),
+            ),
+            SourceType.SCREENSHOT, "Second screenshot",
+        )
+        assertEquals(listOf(StagedMatchKind.NEW, StagedMatchKind.NEW), kinds(second))
+
+        pipeline.commit(first)
+
+        assertEquals(listOf(StagedMatchKind.DUPLICATE, StagedMatchKind.NEW), kinds(second))
+        assertEquals(1, pipeline.commit(second).insertedIds.size)
+        assertEquals(2, t.app.transactions.query().size)
+    }
+
+    @Test
     fun `picking the account for the whole batch re-runs duplicate detection`() = runBlocking<Unit> {
         t.put("CORNER CAFE", 450, "2026-03-03")
         val batchId = pipeline.stage(

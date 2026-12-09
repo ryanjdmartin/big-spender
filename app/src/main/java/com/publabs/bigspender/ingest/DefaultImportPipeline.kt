@@ -1,5 +1,6 @@
 package com.publabs.bigspender.ingest
 
+import kotlinx.coroutines.flow.first
 import com.publabs.bigspender.data.entity.ExclusionRule
 import com.publabs.bigspender.data.entity.ImportBatch
 import com.publabs.bigspender.data.entity.StagedTransaction
@@ -447,6 +448,13 @@ class DefaultImportPipeline(
         }
 
         deletePayload(batch)
+        // Other imports still waiting for review were checked for duplicates before these rows
+        // existed; check them again so an overlapping screenshot and CSV cannot both be added.
+        if (inserted.isNotEmpty() || merged.isNotEmpty()) {
+            imports.observeBatches(BatchStatus.STAGED).first()
+                .filter { it.id != batchId }
+                .forEach { other -> runCatching { refresh(other.id) } }
+        }
         // A category picked in review also applies to that merchant's older uncategorised rows.
         taught.forEach { categorization.applyMappingToUncategorized(it) }
         val written = inserted + merged
