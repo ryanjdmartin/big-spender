@@ -85,13 +85,13 @@ fun BigSpenderRoot() {
                     NavigationBarItem(
                         selected = selected,
                         onClick = {
-                            // The Inbox and the menu's screens sit on top of a tab; close them
-                            // so they are not saved (and later restored) as part of that tab.
+                            // The Inbox and the menu's screens sit on top of a tab; close them.
                             Routes.OVERLAYS.forEach { navController.popBackStack(it, inclusive = true) }
+                            // A tab always opens on its top screen, also when it is already showing
+                            // (which closes a drill-down), so nothing is saved or restored.
                             navController.navigate(tab.route) {
-                                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                popUpTo(navController.graph.findStartDestination().id)
                                 launchSingleTop = true
-                                restoreState = true
                             }
                         },
                         icon = { Icon(tab.icon, contentDescription = null) },
