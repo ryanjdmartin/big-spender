@@ -1,5 +1,9 @@
 package com.publabs.bigspender.ui.importing
 
+import com.publabs.bigspender.domain.notification.ParsedNotification
+import com.publabs.bigspender.domain.notification.NotificationParsers
+import com.publabs.bigspender.data.model.Direction
+import kotlinx.coroutines.flow.first
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -56,6 +60,18 @@ import kotlinx.coroutines.launch
 object AlertExport {
     fun format(alerts: List<CapturedNotification>, zone: ZoneId = ZoneId.systemDefault()): String =
         alerts.joinToString("\n\n") { one(it, zone) }
+
+    /** Every alert with how the app read it, so a wrong reading can be spotted by someone not holding the phone. */
+    fun formatWithReadings(alerts: List<Pair<CapturedNotification, ParsedNotification?>>, zone: ZoneId = ZoneId.systemDefault()): String =
+        alerts.joinToString("\n\n") { (alert, parsed) -> one(alert, zone) + "\n" + reading(parsed) }
+
+    fun reading(parsed: ParsedNotification?): String =
+        if (parsed == null) {
+            "read as: nothing"
+        } else {
+            "read as: ${if (parsed.direction == Direction.INCOME) "money in" else "money out"} ${formatCents(parsed.amountCents)}, " +
+                "merchant \"${parsed.merchant ?: "(none found)"}\", card ending ${parsed.last4 ?: "(none found)"}, by ${parsed.matchedBy}"
+        }
 
     fun one(alert: CapturedNotification, zone: ZoneId = ZoneId.systemDefault()): String = buildString {
         val time = DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(Instant.ofEpochMilli(alert.postedAt).atZone(zone).withNano(0))
@@ -132,6 +148,22 @@ class BankAlertsViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    /** All captured alerts with how each is read now: for checking a bank nobody has written patterns for. */
+    fun shareAll() {
+        viewModelScope.launch {
+            val alerts = container.notifications.observeRecent().first()
+            if (alerts.isEmpty()) {
+                local.update { it.copy(message = "Nothing has been captured yet.") }
+                return@launch
+            }
+            val read = alerts.map { alert ->
+                val institution = container.accounts.findByNotificationPackage(alert.packageName).firstOrNull()?.institution
+                alert to NotificationParsers.parse(institution, alert.title, alert.text)
+            }
+            local.update { it.copy(shareText = AlertExport.formatWithReadings(read)) }
+        }
+    }
+
     fun shareHandled() = local.update { it.copy(shareText = null) }
     fun messageShown() = local.update { it.copy(message = null) }
     fun say(message: String) = local.update { it.copy(message = message) }
@@ -176,7 +208,7 @@ fun BankAlertsScreen(onBack: () -> Unit) {
         val send = Intent(Intent.ACTION_SEND).setType("text/plain")
             .putExtra(Intent.EXTRA_SUBJECT, "Big Spender: unparsed bank alerts")
             .putExtra(Intent.EXTRA_TEXT, text)
-        runCatching { context.startActivity(Intent.createChooser(send, "Share unparsed alerts")) }
+        runCatching { context.startActivity(Intent.createChooser(send, "Share bank alerts")) }
             .onFailure { vm.say("No app can share text on this phone.") }
     }
 
@@ -226,6 +258,11 @@ fun BankAlertsScreen(onBack: () -> Unit) {
                         Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = vm::shareUnparsed) { Text("Share all unparsed as text") }
                             TextButton(onClick = vm::reparseAll, enabled = !state.busy) { Text("Reparse all") }
+                        }
+                    }
+                    if (state.alerts.isNotEmpty()) {
+                        TextButton(onClick = vm::shareAll, modifier = Modifier.padding(horizontal = 8.dp)) {
+                            Text("Share all alerts, with how each was read")
                         }
                     }
                     if (state.alerts.isEmpty()) {

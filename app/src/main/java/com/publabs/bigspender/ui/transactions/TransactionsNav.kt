@@ -1,5 +1,6 @@
 package com.publabs.bigspender.ui.transactions
 
+import com.publabs.bigspender.ui.importing.ImportRoutes
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
@@ -30,7 +31,13 @@ fun NavGraphBuilder.transactionsGraph(nav: NavHostController) {
     }
     composable(Routes.TRANSACTION_DETAIL, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
         val id = entry.arguments?.getString("id").orEmpty()
-        TransactionDetailScreen(id = id, onBack = back, onEdit = { nav.navigate(Routes.transactionEdit(id)) }, onOpenOther = open)
+        TransactionDetailScreen(
+            id = id,
+            onBack = back,
+            onEdit = { nav.navigate(Routes.transactionEdit(id)) },
+            onOpenOther = open,
+            onReceipt = { nav.navigate(ImportRoutes.receiptSplit(id)) },
+        )
     }
     composable(Routes.TRANSACTION_EDIT, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
         TransactionEditScreen(id = entry.arguments?.getString("id"), onDone = back)

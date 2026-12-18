@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.CallSplit
+import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.automirrored.outlined.CompareArrows
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Delete
@@ -84,6 +85,7 @@ fun TransactionDetailScreen(
     onBack: () -> Unit,
     onEdit: () -> Unit,
     onOpenOther: (String) -> Unit,
+    onReceipt: () -> Unit = {},
 ) {
     val viewModel = containerViewModel { TransactionDetailViewModel(it, id) }
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -136,7 +138,7 @@ fun TransactionDetailScreen(
                 if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 Header(tx, state.account?.name)
                 HorizontalDivider()
-                CategorySection(tx, state, onPick = { pickCategory = true }, onSplit = { editingSplit = true })
+                CategorySection(tx, state, onPick = { pickCategory = true }, onSplit = { editingSplit = true }, onReceipt = onReceipt)
                 HorizontalDivider()
                 TotalsSection(tx, viewModel)
                 if (state.currentUid != null || tx.isSecret) {
@@ -267,7 +269,7 @@ private fun SectionTitle(text: String) {
 }
 
 @Composable
-private fun CategorySection(tx: Transaction, state: DetailState, onPick: () -> Unit, onSplit: () -> Unit) {
+private fun CategorySection(tx: Transaction, state: DetailState, onPick: () -> Unit, onSplit: () -> Unit, onReceipt: () -> Unit) {
     Column(Modifier.padding(16.dp)) {
         SectionTitle("Category")
         if (state.splits.isEmpty()) {
@@ -286,6 +288,7 @@ private fun CategorySection(tx: Transaction, state: DetailState, onPick: () -> U
                     Text("Split")
                 }
             }
+            if (tx.direction == Direction.EXPENSE) ReceiptButton(onReceipt)
             val how = when (tx.categorySource) {
                 CategorySource.MANUAL -> "Chosen by hand"
                 CategorySource.INDEX -> "From a merchant you categorised before"
@@ -311,6 +314,7 @@ private fun CategorySection(tx: Transaction, state: DetailState, onPick: () -> U
                 }
             }
             OutlinedButton(onClick = onSplit, modifier = Modifier.padding(top = 4.dp)) { Text("Edit split") }
+            if (tx.direction == Direction.EXPENSE) ReceiptButton(onReceipt)
         }
     }
 }
@@ -426,6 +430,16 @@ private fun LinkSection(info: LinkInfo, state: DetailState, onOpenOther: (String
             }
         }
         OutlinedButton(onClick = onUndo, modifier = Modifier.padding(top = 4.dp)) { Text("Undo this link") }
+    }
+}
+
+/** Opens the receipt reader for this transaction: Claude sorts the receipt's lines into a split. */
+@Composable
+private fun ReceiptButton(onReceipt: () -> Unit) {
+    TextButton(onClick = onReceipt) {
+        Icon(Icons.Outlined.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Split from a receipt photo")
     }
 }
 
