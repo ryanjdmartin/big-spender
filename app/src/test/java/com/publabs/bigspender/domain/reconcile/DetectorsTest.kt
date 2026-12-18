@@ -274,6 +274,35 @@ class DetectorsTest {
         )
     }
 
+    // ---- fee rebates -------------------------------------------------------------------------
+
+    @Test
+    fun `a monthly fee and its balance rebate net out, month by month`() {
+        val links = detect(
+            out("fee1", "MONTHLY ACCOUNT FEE", 1_195, "2026-02-27", "td"),
+            inn("reb1", "ACCT BAL REBATE", 1_195, "2026-02-27", "td"),
+            out("fee2", "MONTHLY ACCOUNT FEE", 1_195, "2026-03-31", "td"),
+            inn("reb2", "ACCT BAL REBATE", 1_195, "2026-03-31", "td"),
+            out("other", "OTHER BANK FEES", 200, "2026-03-31", "td"),
+        )
+        assertEquals(listOf(listOf("fee1", "reb1"), listOf("fee2", "reb2")), links.map { it.transactionIds })
+        assertTrue(links.all { it.type == LinkType.REIMBURSEMENT && it.confidence == FeeRebateDetector.EXACT_UNIQUE_CONFIDENCE })
+        assertTrue(links.all { it.confidence >= config.autoApplyThreshold })
+    }
+
+    @Test
+    fun `a rebate needs a fee on the same bank account, close by and at least as large`() {
+        // Other detectors (an equal amount between two accounts is a transfer) are left out here.
+        fun only(vararg rows: Transaction) = FeeRebateDetector.detect(rows.toList(), context())
+        val rebate = inn("reb", "ACCT BAL REBATE", 1_195, "2026-03-31", "td")
+        assertTrue(only(out("fee", "MONTHLY ACCOUNT FEE", 1_195, "2026-03-31", "scotia"), rebate).isEmpty())
+        assertTrue(only(out("fee", "MONTHLY ACCOUNT FEE", 1_195, "2026-03-10", "td"), rebate).isEmpty())
+        assertTrue(only(out("fee", "MONTHLY ACCOUNT FEE", 400, "2026-03-31", "td"), rebate).isEmpty())
+        assertTrue(only(out("shop", "EXAMPLE GROCER", 1_195, "2026-03-31", "td"), rebate).isEmpty())
+        val partial = only(out("fee", "MONTHLY ACCOUNT FEE", 1_695, "2026-03-31", "td"), rebate).single()
+        assertEquals(FeeRebateDetector.PARTIAL_CONFIDENCE, partial.confidence)
+    }
+
     // ---- refunds -----------------------------------------------------------------------------
 
     @Test

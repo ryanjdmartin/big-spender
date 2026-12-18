@@ -7,6 +7,7 @@ import com.publabs.bigspender.domain.categorize.AiCategoryResult
 import com.publabs.bigspender.domain.categorize.CategoryOption
 import com.publabs.bigspender.domain.categorize.UncategorizedItem
 import com.publabs.bigspender.domain.csv.CsvMapping
+import com.publabs.bigspender.domain.etransfer.EtransferEntry
 import com.publabs.bigspender.ingest.CandidateTransaction
 import java.time.LocalDate
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -124,6 +125,13 @@ data class ReceiptSplitResult(
  */
 interface ReceiptSplitter {
     suspend fun split(receipt: DocumentInput, categories: List<CategoryOption>): ReceiptSplitResult
+}
+
+class EtransferReadResult(val entries: List<EtransferEntry>, val warnings: List<String> = emptyList())
+
+/** Reads screenshots of a bank's e-Transfer history into entries naming the other person. */
+interface EtransferReader {
+    suspend fun read(documents: List<DocumentInput>): EtransferReadResult
 }
 
 /** A transaction as shown to the model for reconciliation questions and chat. */
@@ -253,6 +261,9 @@ class AiServices(
     val spendingChat: SpendingChat,
     val csvLayoutAdvisor: CsvLayoutAdvisor = object : CsvLayoutAdvisor {
         override suspend fun advise(sample: CsvLayoutSample): CsvLayoutAdvice = throw AiNotConfiguredException()
+    },
+    val etransferReader: EtransferReader = object : EtransferReader {
+        override suspend fun read(documents: List<DocumentInput>): EtransferReadResult = throw AiNotConfiguredException()
     },
     val usage: AiUsage = AiUsage.None,
     private val connectionTest: suspend () -> Result<String> = { Result.failure(AiNotConfiguredException()) },

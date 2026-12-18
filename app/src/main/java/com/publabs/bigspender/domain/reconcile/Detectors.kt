@@ -78,7 +78,7 @@ internal fun daysBetween(a: Transaction, b: Transaction): Long = abs(ChronoUnit.
 /** Runs every detector in priority order; a transaction used by one is not offered to the next. */
 object ReconciliationDetectors {
     val ALL: List<ReconciliationDetector> = listOf(
-        CardPaymentDetector, InternalTransferDetector, RefundDetector, ReimbursementDetector, RepaymentCandidateDetector,
+        CardPaymentDetector, InternalTransferDetector, RefundDetector, FeeRebateDetector, ReimbursementDetector, RepaymentCandidateDetector,
     )
 
     fun detectAll(
@@ -366,6 +366,60 @@ object RefundDetector : ReconciliationDetector {
                 confidence,
                 "Refund: ${credit.merchant.ifBlank { credit.rawDescription }} credited ${money(credit.amountCents)} to " +
                     "${account.name} on ${credit.date}, against the ${money(purchase.amountCents)} purchase on ${purchase.date}.",
+            )
+        }
+        return out
+    }
+}
+
+/**
+ * A bank fee the bank gives straight back: the monthly account fee waived for keeping a minimum
+ * balance ("MONTHLY ACCOUNT FEE" with "ACCT BAL REBATE" the same day), or a fee refunded a few days
+ * later. Linked as a reimbursement, so the pair nets to nothing instead of showing as a fee and
+ * as income. Only bank accounts, same account, and a rebate no larger than the fee.
+ */
+object FeeRebateDetector : ReconciliationDetector {
+    const val EXACT_UNIQUE_CONFIDENCE = 0.92f
+    const val EXACT_CONFIDENCE = 0.86f
+    const val PARTIAL_CONFIDENCE = 0.6f
+    const val WINDOW_DAYS = 5L
+
+    private val REBATE = Regex("\\b(REBATE|REBATES|FEE WAIVER|FEE WAIVED|FEE REFUND|FEE REVERSAL|FEE REV)\\b", RegexOption.IGNORE_CASE)
+    private val FEE = Regex("\\b(FEE|FEES|SERVICE CHARGE|SERVICE CHG|SVC CHG)\\b", RegexOption.IGNORE_CASE)
+
+    fun isRebate(description: String): Boolean = REBATE.containsMatchIn(description)
+    fun isFee(description: String): Boolean = FEE.containsMatchIn(description) && !isRebate(description)
+
+    override fun detect(transactions: List<Transaction>, context: DetectionContext): List<ProposedLink> {
+        fun onBankAccount(t: Transaction) = context.accounts[t.accountId]?.let { it.type != AccountType.CREDIT_CARD } == true
+        val fees = transactions.filter { it.direction == Direction.EXPENSE && onBankAccount(it) && isFee(it.rawDescription) }
+        val rebates = transactions.filter { it.direction == Direction.INCOME && onBankAccount(it) && isRebate(it.rawDescription) }
+        val used = HashSet<String>()
+        val out = ArrayList<ProposedLink>()
+        for (rebate in rebates) {
+            val candidates = fees.filter {
+                it.id !in used && it.accountId == rebate.accountId && daysBetween(it, rebate) <= WINDOW_DAYS &&
+                    it.amountCents >= rebate.amountCents && !context.isRejected(setOf(it.id, rebate.id))
+            }
+            if (candidates.isEmpty()) continue
+            val exact = candidates.filter { it.amountCents == rebate.amountCents }
+            val fee = exact.ifEmpty { candidates }.minWith(compareBy<Transaction> { daysBetween(it, rebate) }.thenBy { it.id })
+            // Several equal fees near one rebate (two months imported at once never are: they are
+            // a month apart) still pair the nearest, just with less certainty.
+            val nearest = exact.count { daysBetween(it, rebate) == daysBetween(fee, rebate) }
+            val confidence = when {
+                exact.isEmpty() -> PARTIAL_CONFIDENCE
+                nearest == 1 -> EXACT_UNIQUE_CONFIDENCE
+                else -> EXACT_CONFIDENCE
+            }
+            used += fee.id
+            val account = context.accounts.getValue(rebate.accountId)
+            out += ProposedLink(
+                LinkType.REIMBURSEMENT,
+                listOf(fee.id, rebate.id),
+                confidence,
+                "Fee rebate: ${account.name} gave back ${money(rebate.amountCents)} on ${rebate.date} " +
+                    "(${rebate.rawDescription.trim()}) against the ${money(fee.amountCents)} ${fee.rawDescription.trim()} on ${fee.date}.",
             )
         }
         return out

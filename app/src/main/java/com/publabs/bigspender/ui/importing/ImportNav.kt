@@ -32,6 +32,9 @@ object ImportRoutes {
     /** Bank alert capture: access status and the captured-alerts list. */
     const val ALERTS = "import/alerts"
 
+    /** Naming e-transfer rows from screenshots of the bank's e-Transfer history. */
+    const val ETRANSFERS = "import/etransfers"
+
     /**
      * Receipt splitting. Without the argument the user photographs a receipt and then picks the
      * transaction it belongs to; with it the split is for that transaction (link from its detail screen).
@@ -49,6 +52,7 @@ fun NavGraphBuilder.importGraph(nav: NavHostController) {
             onColumns = { nav.navigate(ImportRoutes.columns(it)) { launchSingleTop = true } },
             onReceipt = { nav.navigate(ImportRoutes.receiptSplit()) },
             onAlerts = { nav.navigate(ImportRoutes.ALERTS) },
+            onEtransfers = { nav.navigate(ImportRoutes.ETRANSFERS) },
             onSettings = { nav.navigate(Routes.SETTINGS) },
         )
     }
@@ -82,6 +86,7 @@ fun NavGraphBuilder.importGraph(nav: NavHostController) {
             onStarted = { nav.popBackStack(ImportRoutes.HOME, inclusive = false) },
         )
     }
+    composable(ImportRoutes.ETRANSFERS) { EtransferScreen(onBack = { nav.popBackStack() }, onSettings = { nav.navigate(Routes.SETTINGS) }) }
     composable(ImportRoutes.ALERTS) { BankAlertsScreen(onBack = { nav.popBackStack() }) }
     composable(
         ImportRoutes.RECEIPT,

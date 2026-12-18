@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.NotificationsActive
@@ -153,6 +154,7 @@ fun ImportHomeScreen(
     onColumns: (String) -> Unit,
     onReceipt: () -> Unit,
     onAlerts: () -> Unit,
+    onEtransfers: () -> Unit = {},
     onSettings: () -> Unit,
 ) {
     val vm = containerViewModel { ImportHomeViewModel(it) }
@@ -258,6 +260,14 @@ fun ImportHomeScreen(
                     supportingContent = { Text("Photograph a receipt to split one purchase across categories") },
                     leadingContent = { Icon(Icons.AutoMirrored.Outlined.ReceiptLong, contentDescription = null) },
                     modifier = Modifier.clickable(onClick = onReceipt),
+                )
+            }
+            item(key = "etransfers") {
+                ListItem(
+                    headlineContent = { Text("Name e-transfers") },
+                    supportingContent = { Text("Screenshots of the bank's e-Transfer history say who each coded row was") },
+                    leadingContent = { Icon(Icons.Outlined.People, contentDescription = null) },
+                    modifier = Modifier.clickable(onClick = onEtransfers),
                 )
             }
             item(key = "alerts") {
