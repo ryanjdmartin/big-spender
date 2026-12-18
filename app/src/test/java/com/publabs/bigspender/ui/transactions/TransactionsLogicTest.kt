@@ -154,4 +154,31 @@ class TransactionsLogicTest {
         assertEquals(listOf(true, true), listOf(true, false).map(SecretFilter.SHOW::keeps))
         assertEquals(listOf(true, false), listOf(true, false).map(SecretFilter.ONLY::keeps))
     }
+
+    @Test
+    fun pairsThatCancelOutAreFoundFromTheirLegs() {
+        fun leg(id: String, cents: Long, direction: Direction) =
+            Transaction(id = id, amountCents = cents, date = d("2026-03-31"), direction = direction)
+        fun link(id: String, type: com.publabs.bigspender.data.model.LinkType, vararg ids: String, status: com.publabs.bigspender.data.model.LinkStatus = com.publabs.bigspender.data.model.LinkStatus.AUTO_APPLIED) =
+            com.publabs.bigspender.data.entity.ReconciliationLink(
+                id = id, type = type, status = status, transactionIds = ids.joinToString(",", "[", "]") { "\"$it\"" },
+            )
+        val reimbursement = com.publabs.bigspender.data.model.LinkType.REIMBURSEMENT
+        val legs = listOf(
+            leg("fee", 1_195, Direction.EXPENSE), leg("rebate", 1_195, Direction.INCOME),
+            leg("dentist", 20_000, Direction.EXPENSE), leg("claim", 16_000, Direction.INCOME),
+            leg("out", 50_000, Direction.EXPENSE), leg("in", 50_000, Direction.INCOME),
+            leg("buy", 4_000, Direction.EXPENSE), leg("refund", 4_000, Direction.INCOME),
+        )
+        val links = listOf(
+            link("full", reimbursement, "fee", "rebate"),
+            link("partial", reimbursement, "dentist", "claim"),
+            link("transfer", com.publabs.bigspender.data.model.LinkType.INTERNAL_TRANSFER, "out", "in"),
+            link("undone", reimbursement, "buy", "refund", status = com.publabs.bigspender.data.model.LinkStatus.UNDONE),
+            link("missing", reimbursement, "fee", "gone"),
+        )
+        assertEquals(setOf("full"), cancelledOutLinkIds(links, legs))
+        assertEquals(false, TxFilterState().showCancelledOut)
+        assertEquals(1, TxFilterState(showCancelledOut = true).activeCount)
+    }
 }

@@ -1,5 +1,7 @@
 package com.publabs.bigspender.ui.transactions
 
+import com.publabs.bigspender.data.entity.ReconciliationLink
+import com.publabs.bigspender.data.model.LinkType
 import com.publabs.bigspender.data.entity.Transaction
 import com.publabs.bigspender.data.model.CategorySource
 import com.publabs.bigspender.data.model.Direction
@@ -38,6 +40,11 @@ data class TxFilterState(
     val provisionalOnly: Boolean = false,
     val excluded: ExcludedFilter = ExcludedFilter.HIDE,
     val secret: SecretFilter = SecretFilter.HIDE,
+    /**
+     * Also list pairs that cancel out completely: a fee with its rebate, a card hold with its
+     * release, a purchase refunded in full (see [cancelledOutLinkIds]). Hidden otherwise.
+     */
+    val showCancelledOut: Boolean = false,
 ) {
     fun toQuery(limit: Int = LIST_LIMIT): TransactionFilter = TransactionFilter(
         from = from,
@@ -62,7 +69,7 @@ data class TxFilterState(
         get() = listOf(
             text.isNotBlank(), from != null || to != null, accountId != null,
             categoryId != null || subcategoryId != null, direction != null, uncategorizedOnly,
-            provisionalOnly, excluded != ExcludedFilter.HIDE, secret != SecretFilter.HIDE,
+            provisionalOnly, excluded != ExcludedFilter.HIDE, secret != SecretFilter.HIDE, showCancelledOut,
         ).count { it }
 
     /** The same filter with everything but the search text reset. */
@@ -103,3 +110,19 @@ fun groupByDay(rows: List<TxRow>): List<DayGroup> =
                 .sumOf { if (it.tx.direction == Direction.INCOME) it.tx.amountCents else -it.tx.amountCents }
             DayGroup(date, net, members)
         }
+
+/**
+ * Ids of the active reimbursement links whose money back equals the expense exactly, so nothing
+ * was spent in the end. [legs] are the links' transactions; a link with a leg missing (not
+ * imported, deleted) is not counted.
+ */
+fun cancelledOutLinkIds(links: List<ReconciliationLink>, legs: List<Transaction>): Set<String> {
+    val byId = legs.filter { !it.deleted }.associateBy { it.id }
+    return links.filter { !it.deleted && it.status.isActive && it.type == LinkType.REIMBURSEMENT }.mapNotNullTo(HashSet()) { link ->
+        val ids = link.transactionIdList
+        val rows = ids.mapNotNull(byId::get)
+        val out = rows.filter { it.direction == Direction.EXPENSE }.sumOf { it.amountCents }
+        val back = rows.filter { it.direction == Direction.INCOME }.sumOf { it.amountCents }
+        link.id.takeIf { rows.size == ids.size && rows.size >= 2 && out > 0 && out == back }
+    }
+}

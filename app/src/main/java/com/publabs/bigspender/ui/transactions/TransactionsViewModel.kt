@@ -54,15 +54,21 @@ class TransactionsViewModel(
     private val _messages = Channel<String>(Channel.BUFFERED)
     val messages: Flow<String> = _messages.receiveAsFlow()
 
+    /** Links whose two sides cancel out; their rows are hidden unless the filter asks for them. */
+    private val cancelledOut: Flow<Set<String>> = container.reconciliation.observeAll().mapLatest { links ->
+        val active = links.filter { !it.deleted && it.status.isActive }
+        cancelledOutLinkIds(active, transactions.getByIds(active.flatMap { it.transactionIdList }.distinct()))
+    }.distinctUntilChanged()
+
     private val rows: Flow<List<TxRow>> = combine(
         filter
-            .map { it.toQuery() to it.secret }
+            .map { Triple(it.toQuery(), it.secret, it.showCancelledOut) }
             // Typing should not run a query per keystroke.
             .debounce(150)
             .distinctUntilChanged()
-            .flatMapLatest { (query, secret) ->
-                transactions.observe(query).mapLatest { all ->
-                    val list = all.filter { secret.keeps(it.isSecret) }
+            .flatMapLatest { (query, secret, showCancelledOut) ->
+                combine(transactions.observe(query), cancelledOut) { all, cancelled -> all to cancelled }.mapLatest { (all, cancelled) ->
+                    val list = all.filter { secret.keeps(it.isSecret) && (showCancelledOut || it.linkGroupId !in cancelled) }
                     list to container.transactionSplits.getForTransactions(list.map { it.id })
                 }
             },

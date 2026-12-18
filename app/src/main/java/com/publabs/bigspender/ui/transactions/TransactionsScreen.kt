@@ -377,6 +377,11 @@ private fun FilterBar(
             active = filter.excluded != ExcludedFilter.HIDE,
             options = ExcludedFilter.entries.map { option -> option.label to { setFilter { it.copy(excluded = option) } } },
         )
+        FilterChip(
+            selected = filter.showCancelledOut,
+            onClick = { setFilter { it.copy(showCancelledOut = !it.showCancelledOut) } },
+            label = { Text("Cancelled out") },
+        )
         MenuChip(
             label = filter.secret.label,
             active = filter.secret != SecretFilter.HIDE,
