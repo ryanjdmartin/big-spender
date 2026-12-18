@@ -377,6 +377,11 @@ private fun FilterBar(
             active = filter.excluded != ExcludedFilter.HIDE,
             options = ExcludedFilter.entries.map { option -> option.label to { setFilter { it.copy(excluded = option) } } },
         )
+        MenuChip(
+            label = filter.secret.label,
+            active = filter.secret != SecretFilter.HIDE,
+            options = SecretFilter.entries.map { option -> option.label to { setFilter { it.copy(secret = option) } } },
+        )
         if (filter.activeCount > 0) {
             TextButton(onClick = { setFilter { it.cleared() } }) { Text("Reset") }
         }

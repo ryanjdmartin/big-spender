@@ -144,4 +144,14 @@ class TransactionsLogicTest {
         assertEquals("Pick an account", TxForm(description = "Cafe", amountText = "4.50").problem())
         assertNull(TxForm(description = "Cafe", amountText = "4.50", accountId = "visa").problem())
     }
+
+    @Test
+    fun secretGiftsAreHiddenUnlessAskedFor() {
+        assertEquals(SecretFilter.HIDE, TxFilterState().secret)
+        assertEquals(0, TxFilterState().activeCount)
+        assertEquals(1, TxFilterState(secret = SecretFilter.SHOW).activeCount)
+        assertEquals(listOf(false, true), listOf(true, false).map(SecretFilter.HIDE::keeps))
+        assertEquals(listOf(true, true), listOf(true, false).map(SecretFilter.SHOW::keeps))
+        assertEquals(listOf(true, false), listOf(true, false).map(SecretFilter.ONLY::keeps))
+    }
 }

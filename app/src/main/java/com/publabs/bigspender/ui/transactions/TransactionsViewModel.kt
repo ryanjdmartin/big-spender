@@ -56,12 +56,13 @@ class TransactionsViewModel(
 
     private val rows: Flow<List<TxRow>> = combine(
         filter
-            .map { it.toQuery() }
+            .map { it.toQuery() to it.secret }
             // Typing should not run a query per keystroke.
             .debounce(150)
             .distinctUntilChanged()
-            .flatMapLatest { query ->
-                transactions.observe(query).mapLatest { list ->
+            .flatMapLatest { (query, secret) ->
+                transactions.observe(query).mapLatest { all ->
+                    val list = all.filter { secret.keeps(it.isSecret) }
                     list to container.transactionSplits.getForTransactions(list.map { it.id })
                 }
             },

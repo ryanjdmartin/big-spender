@@ -35,6 +35,14 @@ class BigSpenderApp : Application() {
             } catch (e: Exception) {
                 Log.e(TAG, "Re-reading bank alerts failed", e)
             }
+            try {
+                // Pairs that a newer build has learned to recognise (a fee and its rebate, say) are
+                // linked for rows already imported. Code only: Claude is not asked at startup.
+                val result = container.reconciliationService.runAll(useAi = false)
+                if (result.autoApplied.isNotEmpty()) Log.i(TAG, "Startup reconciliation linked ${result.autoApplied.size}")
+            } catch (e: Exception) {
+                Log.e(TAG, "Startup reconciliation failed", e)
+            }
             container.syncEngine.start()
         }
         // Daily: reveal secret gifts whose date has come, even if the app is never opened.

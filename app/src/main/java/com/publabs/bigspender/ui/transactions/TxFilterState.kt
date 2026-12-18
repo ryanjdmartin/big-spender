@@ -10,6 +10,20 @@ enum class ExcludedFilter(val label: String) {
     HIDE("Excluded hidden"), SHOW("Excluded shown"), ONLY("Excluded only")
 }
 
+/**
+ * Secret gifts in the list. Hidden unless asked for, so the list can be shown to the person the
+ * gift is for; totals are not affected. Applied to the loaded rows ([keeps]), not in the query.
+ */
+enum class SecretFilter(val label: String) {
+    HIDE("Secret hidden"), SHOW("Secret shown"), ONLY("Secret only");
+
+    fun keeps(isSecret: Boolean): Boolean = when (this) {
+        HIDE -> !isSecret
+        SHOW -> true
+        ONLY -> isSecret
+    }
+}
+
 /** What the transaction list is filtered by; [toQuery] turns it into the repository's filter. */
 data class TxFilterState(
     val text: String = "",
@@ -23,6 +37,7 @@ data class TxFilterState(
     val uncategorizedOnly: Boolean = false,
     val provisionalOnly: Boolean = false,
     val excluded: ExcludedFilter = ExcludedFilter.HIDE,
+    val secret: SecretFilter = SecretFilter.HIDE,
 ) {
     fun toQuery(limit: Int = LIST_LIMIT): TransactionFilter = TransactionFilter(
         from = from,
@@ -47,7 +62,7 @@ data class TxFilterState(
         get() = listOf(
             text.isNotBlank(), from != null || to != null, accountId != null,
             categoryId != null || subcategoryId != null, direction != null, uncategorizedOnly,
-            provisionalOnly, excluded != ExcludedFilter.HIDE,
+            provisionalOnly, excluded != ExcludedFilter.HIDE, secret != SecretFilter.HIDE,
         ).count { it }
 
     /** The same filter with everything but the search text reset. */
