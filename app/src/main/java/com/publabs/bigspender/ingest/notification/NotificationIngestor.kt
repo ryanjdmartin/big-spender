@@ -1,5 +1,7 @@
 package com.publabs.bigspender.ingest.notification
 
+import com.publabs.bigspender.data.repo.TransactionRepository
+import com.publabs.bigspender.domain.categorize.MerchantNormalizer
 import com.publabs.bigspender.data.entity.Account
 import com.publabs.bigspender.data.entity.CapturedNotification
 import com.publabs.bigspender.data.entity.Transaction
@@ -99,6 +101,40 @@ class NotificationIngestor(
         transaction
     }
 
+    /**
+     * Re-reads alerts that an earlier build could only parse with the generic fallback, which found
+     * the amount but no merchant and so stored the whole alert text as the description. Where the
+     * current patterns now find the merchant, the transaction (if it is still the untouched
+     * provisional row) gets the proper description, direction and account.
+     * Returns the transactions it changed.
+     */
+    suspend fun repairDescriptions(transactions: TransactionRepository): List<Transaction> = mutex.withLock {
+        val changed = ArrayList<Transaction>()
+        for (stored in notifications.observeRecent(RECENT_TO_REPAIR).first()) {
+            val id = stored.transactionId ?: continue
+            val wholeText = stored.text.ifBlank { stored.title }.take(MAX_DESCRIPTION).trim()
+            val current = transactions.get(id) ?: continue
+            if (current.deleted || !current.provisional || current.rawDescription != wholeText) continue
+            val bankAccounts = accounts.findByNotificationPackage(stored.packageName)
+            if (bankAccounts.isEmpty()) continue
+            val parsed = NotificationParsers.parse(bankAccounts.first().institution, stored.title, stored.text) ?: continue
+            val description = parsed.merchant?.trim()?.takeIf { it.isNotEmpty() && it != wholeText } ?: continue
+            val merchant = MerchantNormalizer.normalize(description)
+            val accountId = pickAccount(parsed, bankAccounts, "${stored.title} ${stored.text}").id
+            transactions.update(id) {
+                it.copy(
+                    rawDescription = description,
+                    merchant = merchant.display,
+                    normalizedMerchant = merchant.key,
+                    direction = parsed.direction,
+                    amountCents = parsed.amountCents,
+                    accountId = accountId,
+                )
+            }?.let(changed::add)
+        }
+        changed
+    }
+
     /** Deletes stored notifications older than [RETENTION_DAYS]. */
     suspend fun purgeOld() {
         notifications.deleteOlderThan(now() - RETENTION_DAYS * DAY_MS)
@@ -135,6 +171,7 @@ class NotificationIngestor(
         const val REPEAT_WINDOW_MS = 2 * 60 * 1000L
 
         private const val RECENT_TO_CHECK = 50
+        private const val RECENT_TO_REPAIR = 500
         private const val DAY_MS = 24 * 60 * 60 * 1000L
         private const val MAX_DESCRIPTION = 80
 

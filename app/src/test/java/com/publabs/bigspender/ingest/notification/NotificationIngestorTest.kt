@@ -1,5 +1,7 @@
 package com.publabs.bigspender.ingest.notification
 
+import com.publabs.bigspender.data.entity.CapturedNotification
+import com.publabs.bigspender.ingest.CandidateTransaction
 import android.content.Intent
 import android.net.Uri
 import com.publabs.bigspender.data.entity.Account
@@ -53,6 +55,35 @@ class NotificationIngestorTest {
     fun tearDown() = t.close()
 
     private suspend fun stored() = t.app.notifications.observeRecent(100).first()
+
+    @Test
+    fun `an alert once stored as its whole text is re-read, and a released hold then meets its purchase`() = runBlocking<Unit> {
+        val hold = (ingestor.onNotification(cibc, "", "CIBC Dividend Visa Card, 1234 SOME GAS BAR \$250.00", noon) as CaptureResult.Captured).transaction
+        // What an earlier build made of the release: found the amount, kept the whole alert as the name.
+        val text = "CIBC Dividend Visa Card, 1234 SOME GAS BAR \$250.00 credit"
+        val old = t.app.importPipeline.addDirect(
+            CandidateTransaction(
+                accountId = t.visa, date = LocalDate.parse("2026-03-02"), amountCents = 25_000, direction = Direction.INCOME,
+                rawDescription = text, provisional = true,
+            ),
+            SourceType.NOTIFICATION,
+        )
+        t.app.notifications.save(CapturedNotification(packageName = cibc, title = "", text = text, postedAt = noon + 60_000, parsedOk = true, transactionId = old.id))
+
+        val repaired = ingestor.repairDescriptions(t.app.transactions)
+        assertEquals(listOf(old.id), repaired.map { it.id })
+        val now = t.app.transactions.get(old.id)!!
+        assertEquals("SOME GAS BAR", now.rawDescription)
+        assertEquals(t.app.transactions.get(hold.id)!!.normalizedMerchant, now.normalizedMerchant)
+        assertEquals(Direction.INCOME, now.direction)
+        // Nothing left to repair, and rows that parsed properly are never touched.
+        assertTrue(ingestor.repairDescriptions(t.app.transactions).isEmpty())
+
+        t.app.reconciliationService.runForRange(now.date, now.date, useAi = false)
+        val group = t.app.transactions.get(old.id)!!.linkGroupId
+        assertNotNull(group)
+        assertEquals(group, t.app.transactions.get(hold.id)!!.linkGroupId)
+    }
 
     @Test
     fun `a purchase alert becomes a provisional, categorised transaction`() = runBlocking<Unit> {

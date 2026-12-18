@@ -195,11 +195,17 @@ object NotificationParsers {
     /**
      * CIBC card alerts have no verb, just card name, last four digits, merchant and amount:
      * "CIBC Dividend Visa Card, 1234 SOME MERCHANT $35.12" (seen on a real phone, December 2026).
-     * The credit form with a minus sign is a guess at how a refund would look.
+     * A refund or a released hold is the same line ending in "credit":
+     * "CIBC Dividend Visa Card, 1234 SOME GAS BAR $250.00 credit" (also seen, December 2026).
+     * The form with a minus sign has not been seen; it is kept as a guess.
      */
     val CIBC_PATTERNS: List<NotificationPattern> = listOf(
         NotificationPattern.of(
             "cibc-card-credit", Direction.INCOME,
+            "^CIBC\\b[^,]*,\\s*(?<last4>\\d{4})\\s+(?<merchant>\\S.*?)\\s+{amount}\\s+credit\\s*$",
+        ),
+        NotificationPattern.of(
+            "cibc-card-credit-minus", Direction.INCOME,
             "^CIBC\\b[^,]*,\\s*(?<last4>\\d{4})\\s+(?<merchant>\\S.*?)\\s+-\\s?{amount}\\s*$",
         ),
         NotificationPattern.of(

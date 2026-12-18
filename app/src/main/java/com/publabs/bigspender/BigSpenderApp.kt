@@ -25,6 +25,16 @@ class BigSpenderApp : Application() {
             } catch (e: Exception) {
                 Log.e(TAG, "Renaming merchants failed", e)
             }
+            try {
+                val repaired = container.notificationIngestor.repairDescriptions(container.transactions)
+                if (repaired.isNotEmpty()) {
+                    Log.i(TAG, "Re-read ${repaired.size} bank alerts")
+                    // A refund or released hold can now be matched with its purchase.
+                    container.reconciliationService.runForRange(repaired.minOf { it.date }, repaired.maxOf { it.date }, useAi = false)
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Re-reading bank alerts failed", e)
+            }
             container.syncEngine.start()
         }
         // Daily: reveal secret gifts whose date has come, even if the app is never opened.

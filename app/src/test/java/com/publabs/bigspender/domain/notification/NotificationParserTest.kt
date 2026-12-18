@@ -132,6 +132,14 @@ class NotificationParserTest {
         assertEquals(120450L, big.amountCents)
         assertEquals("FARM BOY #36", big.merchant)
 
+        // A refund or released hold: the same line ending in "credit".
+        val released = NotificationParsers.parse(Institution.CIBC, "", "CIBC Dividend Visa Card, 1234 SOME GAS BAR $250.00 credit")!!
+        assertEquals(25000L, released.amountCents)
+        assertEquals(Direction.INCOME, released.direction)
+        assertEquals("SOME GAS BAR", released.merchant)
+        assertEquals("1234", released.last4)
+        assertEquals("cibc-card-credit", released.matchedBy)
+
         val credit = NotificationParsers.parse(Institution.CIBC, "", "CIBC Dividend Visa Card, 1234 SOME SHOP -$20.00")!!
         assertEquals(Direction.INCOME, credit.direction)
         assertEquals("SOME SHOP", credit.merchant)
