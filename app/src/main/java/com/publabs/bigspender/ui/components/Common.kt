@@ -31,6 +31,10 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -64,6 +68,26 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 import kotlinx.coroutines.flow.Flow
+
+/** How a top bar reaches the Inbox: how many decisions wait there and how to open it. */
+data class InboxAccess(val waiting: Int = 0, val open: () -> Unit = {})
+
+/** Provided by BigSpenderRoot. */
+val LocalInboxAccess = staticCompositionLocalOf { InboxAccess() }
+
+/** The Inbox icon for the top-right corner of the tab screens, with a dot when something waits. */
+@Composable
+fun InboxButton() {
+    val inbox = LocalInboxAccess.current
+    IconButton(onClick = inbox.open) {
+        val description = if (inbox.waiting > 0) "Inbox, ${inbox.waiting} waiting" else "Inbox"
+        if (inbox.waiting > 0) {
+            BadgedBox(badge = { Badge() }) { Icon(Icons.Outlined.Inbox, contentDescription = description) }
+        } else {
+            Icon(Icons.Outlined.Inbox, contentDescription = description)
+        }
+    }
+}
 
 /**
  * Screen frame used by the overview, transactions and manage screens: top bar (optional back

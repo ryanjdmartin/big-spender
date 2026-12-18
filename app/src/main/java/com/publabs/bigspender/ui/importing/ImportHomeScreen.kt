@@ -1,5 +1,6 @@
 package com.publabs.bigspender.ui.importing
 
+import com.publabs.bigspender.ui.components.InboxButton
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -185,7 +186,7 @@ fun ImportHomeScreen(
         onColumns(waiting.batchId)
     }
 
-    FeatureScaffold(title = "Import", snackbar = snackbar) { padding ->
+    FeatureScaffold(title = "Import", snackbar = snackbar, actions = { InboxButton() }) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(bottom = 24.dp),

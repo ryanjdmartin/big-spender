@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 fun NavGraphBuilder.inboxGraph(nav: NavHostController) {
     composable(Routes.INBOX) {
         InboxScreen(
+            onBack = { nav.popBackStack() },
             onOpenTransactions = { nav.switchTab(Routes.TRANSACTIONS) },
             onOpenImport = { nav.switchTab(Routes.IMPORT) },
             onReviewBatch = { nav.navigate(ImportRoutes.review(it)) },
@@ -24,7 +25,7 @@ fun NavGraphBuilder.inboxGraph(nav: NavHostController) {
 }
 
 /**
- * The number shown as a badge on the Inbox bottom tab; BigSpenderRoot collects it.
+ * Above zero puts a dot on the Inbox icon in the top bars; BigSpenderRoot collects it.
  * Decisions waiting: suggested reconciliation links plus import batches not yet reviewed.
  * (Uncategorised transactions are shown in the Inbox but not counted: there can be hundreds.)
  */

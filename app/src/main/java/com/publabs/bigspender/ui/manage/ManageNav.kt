@@ -24,6 +24,7 @@ import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
 import com.publabs.bigspender.ui.components.AppScreen
+import com.publabs.bigspender.ui.components.InboxButton
 import com.publabs.bigspender.ui.nav.Routes
 
 /** The More tab and the management screens reached from it. */
@@ -51,7 +52,7 @@ private val MORE_ITEMS = listOf(
 
 @Composable
 fun MoreScreen(onNavigate: (String) -> Unit) {
-    AppScreen("More") { padding ->
+    AppScreen("More", actions = { InboxButton() }) { padding ->
         LazyColumn(Modifier.padding(padding)) {
             items(MORE_ITEMS, key = { it.route }) { item ->
                 ListItem(

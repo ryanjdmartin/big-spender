@@ -44,6 +44,7 @@ import com.publabs.bigspender.ui.importing.plural
 
 @Composable
 fun InboxScreen(
+    onBack: () -> Unit,
     onOpenTransactions: () -> Unit,
     onOpenImport: () -> Unit,
     onReviewBatch: (String) -> Unit,
@@ -55,6 +56,7 @@ fun InboxScreen(
 
     FeatureScaffold(
         title = "Inbox",
+        onBack = onBack,
         snackbar = snackbar,
         actions = {
             if (state.scanning) {

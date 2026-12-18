@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.publabs.bigspender.data.model.Direction
 import com.publabs.bigspender.data.model.LinkType
+import com.publabs.bigspender.ui.components.InboxButton
 import com.publabs.bigspender.ui.components.AppScreen
 import com.publabs.bigspender.ui.components.CategoryLookup
 import com.publabs.bigspender.ui.components.CategoryPickerSheet
@@ -180,6 +181,7 @@ fun TransactionsScreen(
                         IconButton(onClick = onTriage) {
                             Icon(Icons.AutoMirrored.Outlined.FactCheck, contentDescription = "Sort out uncategorised transactions")
                         }
+                        if (onBack == null) InboxButton()
                     },
                 )
             }

@@ -15,7 +15,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -45,6 +49,7 @@ import androidx.lifecycle.viewModelScope
 import com.publabs.bigspender.data.entity.Account
 import com.publabs.bigspender.data.entity.CategoryRule
 import com.publabs.bigspender.data.entity.Transaction
+import com.publabs.bigspender.data.model.CategorySource
 import com.publabs.bigspender.data.model.Direction
 import com.publabs.bigspender.data.model.TransactionFilter
 import com.publabs.bigspender.data.repo.AccountRepository
@@ -67,9 +72,14 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
+
+/** Seeded from the spreadsheet (SeedData stamps this note) and never edited to say otherwise. */
+val CategoryRule.isFromSheet: Boolean get() = note == SHEET_RULE_NOTE
+private const val SHEET_RULE_NOTE = "From the spreadsheet's autofill keywords"
 
 data class CategoryRulesUiState(
     val rules: List<CategoryRule>,
@@ -180,6 +190,26 @@ class CategoryRulesViewModel(
         say("Rule deleted")
     }
 
+    /**
+     * Deletes the rules seeded from the spreadsheet's autofill keywords, leaving rules made in the
+     * app. With [unfile], transactions a rule categorised go back to uncategorised (rules still
+     * present file them again on the next categorisation run; hand, learned and AI choices stay).
+     */
+    fun deleteSheetRules(unfile: Boolean) = guarded {
+        val doomed = rules.observeAll().first().filter { it.isFromSheet }
+        doomed.forEach { rules.delete(it.id) }
+        var unfiled = 0
+        if (unfile) {
+            val filed = transactions.query(TransactionFilter(limit = Int.MAX_VALUE))
+                .filter { it.categorySource == CategorySource.RULE }
+            unfiled = transactions.setCategoryForAll(filed.map { it.id }, null, CategorySource.NONE).size
+        }
+        say(
+            "Removed ${doomed.size} spreadsheet rules" +
+                if (unfiled > 0) "; $unfiled transactions are uncategorised again." else ".",
+        )
+    }
+
     private companion object {
         const val PREVIEW_DEBOUNCE_MS = 250L
     }
@@ -216,10 +246,42 @@ fun CategoryRulesScreen(onBack: () -> Unit) {
     }
 
     var query by rememberSaveable { mutableStateOf("") }
+    var confirmWipe by rememberSaveable { mutableStateOf(false) }
+    var unfile by rememberSaveable { mutableStateOf(true) }
+    val sheetRules = loaded?.rules?.count { it.isFromSheet } ?: 0
+    if (confirmWipe) {
+        AlertDialog(
+            onDismissRequest = { confirmWipe = false },
+            title = { Text("Remove spreadsheet rules?") },
+            text = {
+                Column {
+                    Text("This deletes the $sheetRules rules that came from the spreadsheet's autofill keywords. Rules you made in the app stay. It cannot be undone.")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(top = 8.dp).clickable(role = Role.Checkbox) { unfile = !unfile },
+                    ) {
+                        Checkbox(checked = unfile, onCheckedChange = null)
+                        Text("Also clear the category on transactions that rules filed", Modifier.padding(start = 12.dp))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { confirmWipe = false; viewModel.deleteSheetRules(unfile) }) { Text("Remove") }
+            },
+            dismissButton = { TextButton(onClick = { confirmWipe = false }) { Text("Cancel") } },
+        )
+    }
     AppScreen(
         title = "Rules",
         onBack = onBack,
         snackbar = snackbar,
+        actions = {
+            if (sheetRules > 0) {
+                IconButton(onClick = { confirmWipe = true }) {
+                    Icon(Icons.Outlined.DeleteSweep, contentDescription = "Remove spreadsheet rules")
+                }
+            }
+        },
         floatingActionButton = {
             FloatingActionButton(onClick = viewModel::startNew) { Icon(Icons.Outlined.Add, contentDescription = "Add rule") }
         },

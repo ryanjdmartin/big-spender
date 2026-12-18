@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.publabs.bigspender.domain.report.DateRange
 import com.publabs.bigspender.ui.components.AppScreen
+import com.publabs.bigspender.ui.components.InboxButton
 import com.publabs.bigspender.ui.components.DateField
 import com.publabs.bigspender.ui.components.EmptyState
 import com.publabs.bigspender.ui.components.LoadingBox
@@ -100,6 +101,7 @@ fun OverviewScreen(actions: OverviewActions) {
             if (tab != 1) {
                 IconButton(onClick = viewModel::goToToday) { Icon(Icons.Outlined.Today, contentDescription = "Jump to today") }
             }
+            InboxButton()
         },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {

@@ -15,8 +15,10 @@ object Routes {
     const val OVERVIEW = "overview"
     const val TRANSACTIONS = "transactions"
     const val IMPORT = "import"
-    const val INBOX = "inbox"
     const val MORE = "more"
+
+    /** Opened from the top-right icon of the tab screens. */
+    const val INBOX = "inbox"
 
     // Reached from More.
     const val CATEGORIES = "more/categories"
@@ -60,5 +62,5 @@ object Routes {
     const val TRIAGE = "transactions/triage"
 
     /** Tabs in display order. */
-    val TOP_LEVEL: List<String> = listOf(OVERVIEW, TRANSACTIONS, IMPORT, INBOX, MORE)
+    val TOP_LEVEL: List<String> = listOf(OVERVIEW, TRANSACTIONS, IMPORT, MORE)
 }
