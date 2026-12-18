@@ -83,15 +83,14 @@ class RepositoryTest {
     }
 
     @Test
-    fun `seed creates accounts, categories and rules exactly once`() = runBlocking {
+    fun `seed creates accounts and categories exactly once`() = runBlocking {
         assertEquals(4, app.accounts.getAll().size)
         val tree = app.categories.getTree()
         assertEquals(17, tree.size)
         assertEquals(46, tree.sumOf { it.subcategories.size })
         assertEquals("Restaurant", tree.first { it.category.name == "Food" }.subcategories.first().name)
-        assertTrue(app.categoryRules.getEnabled().isNotEmpty())
-        // Low-priority walmart rules sort last.
-        assertTrue(app.categoryRules.getEnabled().last().pattern in setOf("walmart", "wal-mart"))
+        // Keyword rules are the household's own; none are seeded.
+        assertTrue(app.categoryRules.getEnabled().isEmpty())
 
         assertFalse(app.seeder.seedIfEmpty())
         assertEquals(4, app.accounts.getAll().size)

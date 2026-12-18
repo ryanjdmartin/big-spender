@@ -43,30 +43,11 @@ class SeedDataTest {
     }
 
     @Test
-    fun `keywords become contains-rules and walmart is grocery only at low priority`() {
-        val plan = SeedData.build(sample, sampleIncome)
-        val grocery = plan.subcategories.single { it.name == "Grocery" }
-        val household = plan.subcategories.single { it.name == "Household/toiletries" }
-        val byPattern = plan.rules.associateBy { it.pattern }
-
-        assertEquals(setOf("Zehrs", "wal-mart", "walmart", "Farm Boy", "Amzn Mktp", "Rogers", "Child Tax"), byPattern.keys)
-        assertEquals(grocery.id, byPattern.getValue("wal-mart").subcategoryId)
-        assertEquals(grocery.id, byPattern.getValue("walmart").subcategoryId)
-        assertEquals(CategoryRule.LOW_PRIORITY, byPattern.getValue("walmart").priority)
-        assertEquals(CategoryRule.DEFAULT_PRIORITY, byPattern.getValue("Zehrs").priority)
-        assertEquals(household.id, byPattern.getValue("Amzn Mktp").subcategoryId)
-        assertEquals(Direction.EXPENSE, byPattern.getValue("Zehrs").direction)
-        assertEquals(Direction.INCOME, byPattern.getValue("Child Tax").direction)
-        assertTrue(plan.rules.none { it.isRegex })
-        assertTrue(plan.rules.all { it.enabled })
-    }
-
-    @Test
     fun `seed is deterministic so two phones produce identical rows`() {
         val a = SeedData.build(sample, sampleIncome)
         val b = SeedData.build(sample, sampleIncome)
         assertEquals(a, b)
-        val all = a.accounts + a.categories + a.subcategories + a.rules
+        val all = a.accounts + a.categories + a.subcategories
         assertTrue(all.all { it.updatedAt == 0L && it.fieldClocks == "{}" && it.dirty && !it.deleted })
         assertEquals(all.size, all.map { it.id }.toSet().size)
         assertEquals(SeedData.categoryId(CategoryKind.EXPENSE, "Food"), a.categories.first().id)
@@ -104,9 +85,6 @@ class SeedDataTest {
         assertEquals(plan.subcategories.size, plan.subcategories.map { it.id }.toSet().size)
         // Two different "Gas" subcategories must not collide.
         assertEquals(2, plan.subcategories.count { it.name == "Gas" })
-        assertFalse(plan.rules.any { it.pattern.startsWith("Wal-Mart") })
-        assertTrue(plan.rules.any { it.pattern == "walmart" })
-        assertTrue(plan.rules.all { rule -> plan.subcategories.any { it.id == rule.subcategoryId } })
 
         val docs = File("../docs/sheet-seed")
         if (docs.isDirectory) {

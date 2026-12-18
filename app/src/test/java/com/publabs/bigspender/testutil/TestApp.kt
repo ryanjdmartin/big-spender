@@ -35,7 +35,33 @@ class TestApp {
 
     init {
         app.ai = AiServices.notConfigured()
-        runBlocking { check(app.seeder.seedIfEmpty()) }
+        runBlocking {
+            check(app.seeder.seedIfEmpty())
+            keywordRules()
+        }
+    }
+
+    /**
+     * The app no longer seeds keyword rules, but these tests exercise the rule step of
+     * categorisation: one rule per keyword in the seed files, as a household might add by hand.
+     */
+    private suspend fun keywordRules() {
+        for ((file, kind) in listOf("expense-categories.csv" to CategoryKind.EXPENSE, "income-categories.csv" to CategoryKind.INCOME)) {
+            val lines = java.io.File("src/main/assets/seed/$file").readLines().map { it.trim() }.filter { it.isNotEmpty() }.drop(1)
+            for (line in lines) {
+                val cells = line.split(',').map { it.trim() }
+                if (cells.size < 2) continue
+                for (keyword in cells.drop(3).filter { it.isNotEmpty() && !it.lowercase().startsWith("wal-mart") }) {
+                    app.categoryRules.upsert(
+                        com.publabs.bigspender.data.entity.CategoryRule(
+                            pattern = keyword,
+                            subcategoryId = SeedData.subcategoryId(kind, cells[0], cells[1]),
+                            direction = if (kind == CategoryKind.EXPENSE) Direction.EXPENSE else Direction.INCOME,
+                        ),
+                    )
+                }
+            }
+        }
     }
 
     fun close() = db.close()

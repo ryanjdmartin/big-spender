@@ -23,7 +23,6 @@ class Seeder(
         db.accountDao().insertIgnore(plan.accounts)
         db.categoryDao().insertIgnore(plan.categories)
         db.subcategoryDao().insertIgnore(plan.subcategories)
-        db.categoryRuleDao().insertIgnore(plan.rules)
         true
     }
 

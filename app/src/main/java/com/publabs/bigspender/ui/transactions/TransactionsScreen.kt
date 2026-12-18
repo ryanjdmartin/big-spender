@@ -1,5 +1,7 @@
 package com.publabs.bigspender.ui.transactions
 
+import androidx.compose.material3.Checkbox
+import androidx.compose.foundation.selection.toggleable
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -304,11 +306,6 @@ private fun FilterBar(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FilterChip(
-            selected = filter.uncategorizedOnly,
-            onClick = { setFilter { it.copy(uncategorizedOnly = !it.uncategorizedOnly) } },
-            label = { Text("Uncategorised") },
-        )
         val today = LocalDate.now()
         val thisMonth = YearMonth.from(today)
         MenuChip(
@@ -354,39 +351,46 @@ private fun FilterBar(
                 } else Icon(Icons.Outlined.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
             },
         )
-        MenuChip(
+        // Both ticked (or neither) means no restriction.
+        CheckMenuChip(
             label = when (filter.direction) {
                 Direction.EXPENSE -> "Money out"
                 Direction.INCOME -> "Money in"
                 null -> "In and out"
             },
             active = filter.direction != null,
-            options = listOf(
-                "In and out" to { setFilter { it.copy(direction = null) } },
-                "Money out" to { setFilter { it.copy(direction = Direction.EXPENSE) } },
-                "Money in" to { setFilter { it.copy(direction = Direction.INCOME) } },
+            items = listOf(
+                CheckItem("Money out", filter.direction != Direction.INCOME) {
+                    setFilter { it.copy(direction = if (it.direction == null) Direction.INCOME else null) }
+                },
+                CheckItem("Money in", filter.direction != Direction.EXPENSE) {
+                    setFilter { it.copy(direction = if (it.direction == null) Direction.EXPENSE else null) }
+                },
             ),
         )
-        FilterChip(
-            selected = filter.provisionalOnly,
-            onClick = { setFilter { it.copy(provisionalOnly = !it.provisionalOnly) } },
-            label = { Text("Awaiting statement") },
+        // Narrowing: only rows of these kinds. Excluded and secret rows are otherwise hidden.
+        val only = listOf(
+            CheckItem("Uncategorised", filter.uncategorizedOnly) { setFilter { it.copy(uncategorizedOnly = !it.uncategorizedOnly) } },
+            CheckItem("Awaiting statement", filter.provisionalOnly) { setFilter { it.copy(provisionalOnly = !it.provisionalOnly) } },
+            CheckItem("Excluded", filter.excluded == ExcludedFilter.ONLY) {
+                setFilter { it.copy(excluded = if (it.excluded == ExcludedFilter.ONLY) ExcludedFilter.HIDE else ExcludedFilter.ONLY) }
+            },
+            CheckItem("Secret", filter.secret == SecretFilter.ONLY) {
+                setFilter { it.copy(secret = if (it.secret == SecretFilter.ONLY) SecretFilter.HIDE else SecretFilter.ONLY) }
+            },
         )
-        MenuChip(
-            label = filter.excluded.label,
-            active = filter.excluded != ExcludedFilter.HIDE,
-            options = ExcludedFilter.entries.map { option -> option.label to { setFilter { it.copy(excluded = option) } } },
+        CheckMenuChip(label = summaryLabel("Only", only), active = only.any { it.checked }, items = only)
+        // Widening: rows that are normally left out of the list.
+        val also = listOf(
+            CheckItem("Excluded", filter.excluded != ExcludedFilter.HIDE) {
+                setFilter { it.copy(excluded = if (it.excluded == ExcludedFilter.HIDE) ExcludedFilter.SHOW else ExcludedFilter.HIDE) }
+            },
+            CheckItem("Cancelled out", filter.showCancelledOut) { setFilter { it.copy(showCancelledOut = !it.showCancelledOut) } },
+            CheckItem("Secret", filter.secret != SecretFilter.HIDE) {
+                setFilter { it.copy(secret = if (it.secret == SecretFilter.HIDE) SecretFilter.SHOW else SecretFilter.HIDE) }
+            },
         )
-        FilterChip(
-            selected = filter.showCancelledOut,
-            onClick = { setFilter { it.copy(showCancelledOut = !it.showCancelledOut) } },
-            label = { Text("Cancelled out") },
-        )
-        MenuChip(
-            label = filter.secret.label,
-            active = filter.secret != SecretFilter.HIDE,
-            options = SecretFilter.entries.map { option -> option.label to { setFilter { it.copy(secret = option) } } },
-        )
+        CheckMenuChip(label = summaryLabel("Also show", also), active = also.any { it.checked }, items = also)
         if (filter.activeCount > 0) {
             TextButton(onClick = { setFilter { it.cleared() } }) { Text("Reset") }
         }
@@ -435,6 +439,42 @@ internal fun MenuChip(label: String, active: Boolean, options: List<Pair<String,
                     open = false
                     action()
                 })
+            }
+        }
+    }
+}
+
+internal class CheckItem(val label: String, val checked: Boolean, val onToggle: () -> Unit)
+
+/** "Only" with nothing ticked, "Only: Secret" with one, "Only: 2" with more. */
+internal fun summaryLabel(title: String, items: List<CheckItem>): String {
+    val ticked = items.filter { it.checked }
+    return when (ticked.size) {
+        0 -> title
+        1 -> "$title: ${ticked.single().label}"
+        else -> "$title: ${ticked.size}"
+    }
+}
+
+/** A chip whose menu is a list of checkboxes; it stays open while boxes are ticked. */
+@Composable
+internal fun CheckMenuChip(label: String, active: Boolean, items: List<CheckItem>) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        FilterChip(
+            selected = active,
+            onClick = { open = true },
+            label = { Text(label, maxLines = 1) },
+            trailingIcon = { Icon(Icons.Outlined.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp)) },
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            items.forEach { item ->
+                DropdownMenuItem(
+                    text = { Text(item.label) },
+                    leadingIcon = { Checkbox(checked = item.checked, onCheckedChange = null) },
+                    onClick = item.onToggle,
+                    modifier = Modifier.toggleable(value = item.checked, role = Role.Checkbox, onValueChange = { item.onToggle() }),
+                )
             }
         }
     }

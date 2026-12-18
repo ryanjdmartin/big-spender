@@ -2,7 +2,6 @@ package com.publabs.bigspender.data.seed
 
 import com.publabs.bigspender.data.entity.Account
 import com.publabs.bigspender.data.entity.Category
-import com.publabs.bigspender.data.entity.CategoryRule
 import com.publabs.bigspender.data.entity.Subcategory
 import com.publabs.bigspender.data.model.AccountType
 import com.publabs.bigspender.data.model.CategoryKind
@@ -17,7 +16,6 @@ data class SeedPlan(
     val accounts: List<Account>,
     val categories: List<Category>,
     val subcategories: List<Subcategory>,
-    val rules: List<CategoryRule>,
 )
 
 /**
@@ -34,10 +32,9 @@ object SeedData {
     fun build(expenseCsv: String, incomeCsv: String): SeedPlan {
         val categories = ArrayList<Category>()
         val subcategories = ArrayList<Subcategory>()
-        val rules = LinkedHashMap<String, CategoryRule>()
-        parse(expenseCsv, CategoryKind.EXPENSE, categories, subcategories, rules)
-        parse(incomeCsv, CategoryKind.INCOME, categories, subcategories, rules)
-        return SeedPlan(accounts(), categories, subcategories, rules.values.toList())
+        parse(expenseCsv, CategoryKind.EXPENSE, categories, subcategories)
+        parse(incomeCsv, CategoryKind.INCOME, categories, subcategories)
+        return SeedPlan(accounts(), categories, subcategories)
     }
 
     fun categoryId(kind: CategoryKind, category: String): String = Uuid5.of("category:$kind/$category")
@@ -80,9 +77,7 @@ object SeedData {
         kind: CategoryKind,
         categories: MutableList<Category>,
         subcategories: MutableList<Subcategory>,
-        rules: MutableMap<String, CategoryRule>,
     ) {
-        val direction = if (kind == CategoryKind.EXPENSE) Direction.EXPENSE else Direction.INCOME
         val seenCategories = HashMap<String, Int>()
         val lines = csv.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.drop(1)
         for (line in lines) {
@@ -105,38 +100,8 @@ object SeedData {
                 monthlyBudgetCents = parseCents(cells.getOrNull(2)),
                 sortOrder = position,
             )
-            for (keyword in cells.drop(3).filter { it.isNotEmpty() }) {
-                for ((pattern, priority) in patternsFor(keyword)) {
-                    val id = Uuid5.of("rule:$kind/${pattern.lowercase()}")
-                    // First keyword wins if the sheet lists the same one twice.
-                    if (id !in rules) {
-                        rules[id] = CategoryRule(
-                            id = id,
-                            pattern = pattern,
-                            isRegex = false,
-                            subcategoryId = subId,
-                            direction = direction,
-                            priority = priority,
-                            note = "From the spreadsheet's autofill keywords",
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    /**
-     * Keyword -> rule patterns. The sheet's "Wal-Mart Grocery" / "Wal-Mart Household" were a manual
-     * split, not text that appears on statements: Walmart becomes a low-priority Grocery rule (both
-     * spellings) and the household part is left to receipt splitting.
-     */
-    private fun patternsFor(keyword: String): List<Pair<String, Int>> {
-        val lower = keyword.lowercase()
-        return when {
-            lower == "wal-mart grocery" ->
-                listOf("wal-mart" to CategoryRule.LOW_PRIORITY, "walmart" to CategoryRule.LOW_PRIORITY)
-            lower.startsWith("wal-mart") -> emptyList()
-            else -> listOf(keyword to CategoryRule.DEFAULT_PRIORITY)
+            // The sheet's autofill keywords (columns after the budget) are not used: the app learns
+            // merchants from what is categorised by hand instead.
         }
     }
 
