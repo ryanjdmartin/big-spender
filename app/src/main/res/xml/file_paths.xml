@@ -5,4 +5,6 @@
     <cache-path name="receipts" path="receipts/" />
     <!-- CSV export sent through the share sheet (ui/settings). -->
     <cache-path name="exports" path="exports/" />
+    <!-- Downloaded update handed to the system installer (update/AppUpdater). -->
+    <cache-path name="updates" path="updates/" />
 </paths>

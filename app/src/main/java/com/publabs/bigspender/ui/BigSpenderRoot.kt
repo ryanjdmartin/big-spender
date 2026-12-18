@@ -121,4 +121,5 @@ fun BigSpenderRoot() {
     }
     // Navigation asked for from outside the composition (a share intent opens the Import tab).
     PendingNavigationEffect(navController)
+    com.publabs.bigspender.ui.settings.UpdatePrompt()
 }

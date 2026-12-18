@@ -42,6 +42,7 @@ jobs:
       - name: Build
         env:
           BUILD_LABEL: "#${{ github.run_number }} ${{ github.sha }}"
+          BUILD_NUMBER: ${{ github.run_number }}
         run: |
           export BUILD_LABEL="${BUILD_LABEL:0:$((${#BUILD_LABEL} - 33))}"
           ./gradlew :app:assembleDebug --no-daemon -Dorg.gradle.jvmargs=-Xmx3g

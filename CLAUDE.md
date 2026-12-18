@@ -31,6 +31,15 @@ The thing that killed previous attempts was data entry, so every design choice f
 - Unit tests are JVM tests in `app/src/test`. Anything touching Room runs under Robolectric with the in-memory
   database (`RepositoryTest` is the pattern: `AppContainer(context, AppDatabase.inMemory(context))`).
 
+## Releases and updates
+
+- `.github/workflows/build.yml` builds the debug APK on every push to `main` and replaces the release tagged `latest`
+  (title "Big Spender build #N"). It signs with this PC's debug keystore (secret `DEBUG_KEYSTORE_BASE64`) and gets the
+  Firebase values from the secret `FIREBASE_PROPERTIES`, so its builds install over local ones. `versionCode` never changes;
+  `BuildConfig.BUILD_NUMBER` is the run number (0 for a local build).
+- `update/AppUpdater` checks that release with a read-only GitHub token from `HouseholdSettings.extras.githubToken`
+  (the repo is private), downloads the APK and opens the system installer. It prompts at start only on GitHub builds.
+
 ## Package layout (`app/src/main/java/com/publabs/bigspender/`)
 
 | Package | Owns |

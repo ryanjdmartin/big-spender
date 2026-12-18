@@ -34,6 +34,9 @@ android {
         // versionCode stays put so builds from this PC and from GitHub install over each other.
         versionName = "0.1.0" + (System.getenv("BUILD_LABEL")?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "")
 
+        // Which GitHub build this is (0 for a build made on the desk PC) and where newer ones are published.
+        buildConfigField("int", "BUILD_NUMBER", (System.getenv("BUILD_NUMBER")?.toIntOrNull() ?: 0).toString())
+        buildConfigField("String", "UPDATE_REPO", "\"ryanjdmartin/big-spender\"")
         buildConfigField("String", "FIREBASE_PROJECT_ID", localString("firebase.projectId"))
         buildConfigField("String", "FIREBASE_APP_ID", localString("firebase.appId"))
         buildConfigField("String", "FIREBASE_API_KEY", localString("firebase.apiKey"))

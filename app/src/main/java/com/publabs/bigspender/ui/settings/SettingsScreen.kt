@@ -515,6 +515,7 @@ private fun KeywordsSection(state: SettingsUiState, vm: SettingsViewModel) {
 
 @Composable
 private fun DataSection(state: SettingsUiState, vm: SettingsViewModel, exportDir: File) {
+    Section("App updates") { UpdateSettings() }
     Section("Data") {
         DataAction(
             label = "Re-run categorisation",
