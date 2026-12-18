@@ -37,6 +37,7 @@ data class SettingsUiState(
     val syncConfigured: Boolean = false,
     val user: User? = null,
     val household: HouseholdState = HouseholdState.Unavailable,
+    val householdProblem: String? = null,
     val sync: SyncState = SyncState.Disabled,
     val settings: HouseholdSettings = HouseholdSettings(),
     val usage: AiUsageSnapshot = AiUsageSnapshot(),
@@ -64,9 +65,9 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
 
     private val local = MutableStateFlow(Local())
 
-    private class SyncInfo(val user: User?, val household: HouseholdState, val sync: SyncState)
+    private class SyncInfo(val user: User?, val household: HouseholdState, val sync: SyncState, val problem: String?)
 
-    private val account = combine(container.auth.currentUser, container.household.state, container.syncEngine.state, ::SyncInfo)
+    private val account = combine(container.auth.currentUser, container.household.state, container.syncEngine.state, container.household.problem, ::SyncInfo)
 
     private class Stored(val settings: HouseholdSettings, val keywords: List<String>, val custom: Boolean)
 
@@ -81,6 +82,7 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
             syncConfigured = container.auth.isConfigured,
             user = a.user,
             household = a.household,
+            householdProblem = a.problem,
             sync = a.sync,
             settings = s.settings,
             usage = usage,

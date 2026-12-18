@@ -61,6 +61,8 @@ class FirestoreHouseholdRepository(
     private val cache: HouseholdCache = HouseholdCache.Disabled,
 ) : HouseholdRepository {
 
+    override val problem = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+
     override val state: StateFlow<HouseholdState> = auth.currentUser
         .map { it?.uid }
         .distinctUntilChanged()
@@ -89,7 +91,10 @@ class FirestoreHouseholdRepository(
 
     /** `users/{uid}.householdId`, with a one-off search by membership when it is missing. */
     private fun householdIdOf(uid: String): Flow<String?> = snapshots(users().document(uid))
-        .map { it.getString(FIELD_HOUSEHOLD_ID) }
+        .map {
+            problem.value = null
+            it.getString(FIELD_HOUSEHOLD_ID)
+        }
         .distinctUntilChanged()
         .flatMapLatest { hid ->
             if (hid != null) flowOf(hid) else flow<String?> {
@@ -116,6 +121,12 @@ class FirestoreHouseholdRepository(
         }
         .retryWhen { cause, _ ->
             Log.w(TAG, "users/$uid listener failed", cause)
+            // A signed-in user may always read their own users/{uid}; a refusal means the database
+            // has no rules (or other rules) published. Keeps retrying, so publishing them fixes it.
+            if ((cause as? FirebaseFirestoreException)?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                problem.value = "The sync database is refusing this phone. Its security rules are probably not published yet: " +
+                    "paste firestore.rules into Firebase console > Firestore Database > Rules and publish. This retries by itself."
+            }
             delay(RETRY_MS)
             true
         }

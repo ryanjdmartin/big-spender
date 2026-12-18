@@ -193,7 +193,7 @@ private fun HouseholdBlock(state: SettingsUiState, vm: SettingsViewModel, contex
         HouseholdState.Loading -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Busy()
             Text("Checking your household")
-        }
+        }.also { state.householdProblem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) } }
         HouseholdState.None -> {
             var code by rememberSaveable { mutableStateOf("") }
             Text("Household", style = MaterialTheme.typography.titleSmall)

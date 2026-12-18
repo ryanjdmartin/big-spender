@@ -28,6 +28,8 @@ data class Household(
     val isFull: Boolean get() = members.size >= MAX_HOUSEHOLD_MEMBERS
 }
 
+private val NO_PROBLEM: StateFlow<String?> = kotlinx.coroutines.flow.MutableStateFlow(null)
+
 sealed interface HouseholdState {
     /** The build has no Firebase configuration. */
     data object Unavailable : HouseholdState
@@ -48,6 +50,9 @@ sealed interface HouseholdState {
 
 interface HouseholdRepository {
     val state: StateFlow<HouseholdState>
+
+    /** Why membership cannot be checked right now (the server refuses), for the Settings screen; null when fine. */
+    val problem: StateFlow<String?> get() = NO_PROBLEM
 
     /** Creates a household with the signed-in user as its only member and a fresh invite code. */
     suspend fun create(): Result<Household>
