@@ -30,7 +30,9 @@ android {
         minSdk = 29
         targetSdk = 36
         versionCode = 1
-        versionName = "0.1.0"
+        // GitHub builds add their run number and commit, so Settings shows which build is installed.
+        // versionCode stays put so builds from this PC and from GitHub install over each other.
+        versionName = "0.1.0" + (System.getenv("BUILD_LABEL")?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "")
 
         buildConfigField("String", "FIREBASE_PROJECT_ID", localString("firebase.projectId"))
         buildConfigField("String", "FIREBASE_APP_ID", localString("firebase.appId"))
