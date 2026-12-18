@@ -17,11 +17,12 @@ fun NavGraphBuilder.inboxGraph(nav: NavHostController) {
     composable(Routes.INBOX) {
         InboxScreen(
             onBack = { nav.popBackStack() },
-            onOpenTransactions = { nav.switchTab(Routes.TRANSACTIONS) },
+            onOpenUncategorized = { nav.navigate(Routes.TRIAGE) },
             onOpenImport = { nav.switchTab(Routes.IMPORT) },
             onReviewBatch = { nav.navigate(ImportRoutes.review(it)) },
         )
     }
+    composable(Routes.LINKS) { LinksLogScreen(onBack = { nav.popBackStack() }) }
 }
 
 /**

@@ -30,6 +30,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.FloatingActionButton
+import com.publabs.bigspender.ui.components.TabActions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
@@ -152,7 +154,7 @@ private sealed interface CategoryDialog {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CategoriesScreen(onBack: () -> Unit) {
+fun CategoriesScreen() {
     val viewModel = containerViewModel { CategoriesViewModel(it.categories, it.subcategories) }
     val tree by viewModel.tree.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
@@ -164,10 +166,10 @@ fun CategoriesScreen(onBack: () -> Unit) {
 
     AppScreen(
         title = "Categories & budgets",
-        onBack = onBack,
         snackbar = snackbar,
-        actions = {
-            IconButton(onClick = { dialog = CategoryDialog.EditCategory(null, tab) }) {
+        actions = { TabActions() },
+        floatingActionButton = {
+            FloatingActionButton(onClick = { dialog = CategoryDialog.EditCategory(null, tab) }) {
                 Icon(Icons.Outlined.Add, contentDescription = "Add category")
             }
         },

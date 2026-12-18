@@ -6,8 +6,8 @@ import java.time.LocalDate
  * Navigation route names. Screens that take arguments add a builder function here
  * (e.g. `fun transactionDetail(id: String) = "transactions/detail/$id"`) next to the pattern constant.
  *
- * Convention: every route starts with its bottom tab's route ("transactions/...", "more/...") so the
- * tab stays highlighted, and each feature area registers its destinations from its own file through a
+ * Convention: a tab's own screens start with the tab's route ("transactions/...") so the tab stays
+ * highlighted, and each feature area registers its destinations from its own file through a
  * `NavGraphBuilder.xxxGraph(nav)` extension that BigSpenderRoot calls.
  */
 object Routes {
@@ -15,19 +15,26 @@ object Routes {
     const val OVERVIEW = "overview"
     const val TRANSACTIONS = "transactions"
     const val IMPORT = "import"
-    const val MORE = "more"
+    const val CATEGORIES = "categories"
 
-    /** Opened from the top-right icon of the tab screens. */
+    /** Opened from the envelope at the top right of the tab screens. */
     const val INBOX = "inbox"
 
-    // Reached from More.
-    const val CATEGORIES = "more/categories"
+    // Reached from the three-dot menu at the top right of the tab screens.
     const val RULES = "more/rules"
     const val EXCLUSIONS = "more/exclusions"
     const val MERCHANTS = "more/merchants"
     const val ACCOUNTS = "more/accounts"
     const val CHAT = "more/chat"
     const val SETTINGS = "more/settings"
+    /** The log of linked transfers, card payments and reimbursements, each with an Undo. */
+    const val LINKS = "more/links"
+
+    /**
+     * Screens that open over whichever tab is showing. Tapping a tab closes them first, so they
+     * never become part of a tab's remembered state.
+     */
+    val OVERLAYS: List<String> = listOf(INBOX, RULES, EXCLUSIONS, MERCHANTS, ACCOUNTS, CHAT, SETTINGS, LINKS)
 
     // Overview drill-down: one category's subcategories for a date range.
     const val OVERVIEW_CATEGORY = "overview/category/{categoryId}?from={from}&to={to}&kind={kind}"
@@ -62,5 +69,5 @@ object Routes {
     const val TRIAGE = "transactions/triage"
 
     /** Tabs in display order. */
-    val TOP_LEVEL: List<String> = listOf(OVERVIEW, TRANSACTIONS, IMPORT, MORE)
+    val TOP_LEVEL: List<String> = listOf(OVERVIEW, TRANSACTIONS, IMPORT, CATEGORIES)
 }

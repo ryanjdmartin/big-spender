@@ -76,8 +76,8 @@ class TransactionDetailViewModel(
         DetailState(false, tx, splits.sortedBy { it.sortOrder }, accounts, lookup, link, user?.uid, isBusy, pending)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DetailState())
 
-    fun setCategory(subcategoryId: String?) = guarded {
-        val result = container.categorization.setManualCategory(id, subcategoryId)
+    fun setCategory(subcategoryId: String?, teach: Boolean = true) = guarded {
+        val result = container.categorization.setManualCategory(id, subcategoryId, teach = teach)
         val others = result?.alsoCategorized?.size ?: 0
         if (others > 0) say("Also categorised $others ${if (others == 1) "other" else "others"} from this merchant")
     }

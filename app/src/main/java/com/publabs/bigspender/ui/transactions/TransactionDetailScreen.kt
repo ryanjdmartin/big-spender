@@ -154,12 +154,14 @@ fun TransactionDetailScreen(
     }
 
     if (pickCategory && tx != null) {
+        val teach = remember { mutableStateOf(true) }
         CategoryPickerSheet(
+            teach = teach,
             allowClear = tx.subcategoryId != null,
             initialKind = if (tx.direction == Direction.INCOME) com.publabs.bigspender.data.model.CategoryKind.INCOME else com.publabs.bigspender.data.model.CategoryKind.EXPENSE,
             onPick = {
                 pickCategory = false
-                viewModel.setCategory(it)
+                viewModel.setCategory(it, teach.value)
             },
             onDismiss = { pickCategory = false },
         )

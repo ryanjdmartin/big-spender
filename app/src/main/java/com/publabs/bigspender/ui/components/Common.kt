@@ -33,7 +33,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.automirrored.outlined.Rule
+import androidx.compose.material.icons.outlined.AccountBalance
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Mail
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.School
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.VisibilityOff
+import com.publabs.bigspender.ui.nav.Routes
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -69,22 +78,48 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import kotlinx.coroutines.flow.Flow
 
-/** How a top bar reaches the Inbox: how many decisions wait there and how to open it. */
-data class InboxAccess(val waiting: Int = 0, val open: () -> Unit = {})
+/** What the tab screens' top-right icons need: how many Inbox decisions wait, and navigation. */
+data class InboxAccess(val waiting: Int = 0, val open: () -> Unit = {}, val navigate: (String) -> Unit = {})
 
 /** Provided by BigSpenderRoot. */
 val LocalInboxAccess = staticCompositionLocalOf { InboxAccess() }
 
-/** The Inbox icon for the top-right corner of the tab screens, with a dot when something waits. */
+private data class MoreItem(val route: String, val label: String, val icon: ImageVector)
+
+private val MORE_ITEMS = listOf(
+    MoreItem(Routes.CHAT, "Ask your data", Icons.AutoMirrored.Outlined.Chat),
+    MoreItem(Routes.RULES, "Rules", Icons.AutoMirrored.Outlined.Rule),
+    MoreItem(Routes.MERCHANTS, "Learned merchants", Icons.Outlined.School),
+    MoreItem(Routes.EXCLUSIONS, "Exclusions", Icons.Outlined.VisibilityOff),
+    MoreItem(Routes.LINKS, "Transfers & payments", Icons.Outlined.Link),
+    MoreItem(Routes.ACCOUNTS, "Accounts", Icons.Outlined.AccountBalance),
+    MoreItem(Routes.SETTINGS, "Settings", Icons.Outlined.Settings),
+)
+
+/**
+ * The top-right corner of every tab screen: the Inbox (an envelope, with a dot when something
+ * waits) and the three-dot menu holding everything that is not a tab.
+ */
 @Composable
-fun InboxButton() {
-    val inbox = LocalInboxAccess.current
-    IconButton(onClick = inbox.open) {
-        val description = if (inbox.waiting > 0) "Inbox, ${inbox.waiting} waiting" else "Inbox"
-        if (inbox.waiting > 0) {
-            BadgedBox(badge = { Badge() }) { Icon(Icons.Outlined.Inbox, contentDescription = description) }
+fun TabActions() {
+    val access = LocalInboxAccess.current
+    IconButton(onClick = access.open) {
+        val description = if (access.waiting > 0) "Inbox, ${access.waiting} waiting" else "Inbox"
+        if (access.waiting > 0) {
+            BadgedBox(badge = { Badge() }) { Icon(Icons.Outlined.Mail, contentDescription = description) }
         } else {
-            Icon(Icons.Outlined.Inbox, contentDescription = description)
+            Icon(Icons.Outlined.Mail, contentDescription = description)
+        }
+    }
+    var open by remember { mutableStateOf(false) }
+    IconButton(onClick = { open = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = "More") }
+    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        MORE_ITEMS.forEach { item ->
+            DropdownMenuItem(
+                text = { Text(item.label) },
+                leadingIcon = { Icon(item.icon, contentDescription = null) },
+                onClick = { open = false; access.navigate(item.route) },
+            )
         }
     }
 }

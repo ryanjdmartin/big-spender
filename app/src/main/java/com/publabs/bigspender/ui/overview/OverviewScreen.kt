@@ -26,7 +26,6 @@ import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.HourglassEmpty
 import androidx.compose.material.icons.outlined.Insights
-import androidx.compose.material.icons.outlined.Today
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -57,7 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.publabs.bigspender.domain.report.DateRange
 import com.publabs.bigspender.ui.components.AppScreen
-import com.publabs.bigspender.ui.components.InboxButton
+import com.publabs.bigspender.ui.components.TabActions
 import com.publabs.bigspender.ui.components.DateField
 import com.publabs.bigspender.ui.components.EmptyState
 import com.publabs.bigspender.ui.components.LoadingBox
@@ -98,10 +97,7 @@ fun OverviewScreen(actions: OverviewActions) {
         title = "Overview",
         snackbar = snackbar,
         actions = {
-            if (tab != 1) {
-                IconButton(onClick = viewModel::goToToday) { Icon(Icons.Outlined.Today, contentDescription = "Jump to today") }
-            }
-            InboxButton()
+            TabActions()
         },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {

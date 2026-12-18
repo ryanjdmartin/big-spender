@@ -26,7 +26,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.runtime.MutableState
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -86,7 +89,8 @@ class CategoryPickerViewModel(
  * Bottom sheet for choosing a subcategory: recently used ones as chips, a search box, and the
  * two-level list (expense / income). [onPick] gets the subcategory id, or null from "Remove
  * category" (shown with [allowClear]). With [onPickCategory] each category header is selectable
- * too (used by filters). The sheet does not close itself: close it from the callbacks.
+ * too (used by filters). With [teach] a switch chooses between teaching the merchant (on) and
+ * filing just this one; the caller reads it in [onPick]. The sheet does not close itself: close it from the callbacks.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -97,6 +101,7 @@ fun CategoryPickerSheet(
     allowClear: Boolean = false,
     initialKind: CategoryKind = CategoryKind.EXPENSE,
     onPickCategory: ((Category) -> Unit)? = null,
+    teach: MutableState<Boolean>? = null,
 ) {
     val viewModel = containerViewModel { CategoryPickerViewModel(it.categories, it.transactions) }
     val tree by viewModel.tree.collectAsStateWithLifecycle()
@@ -130,6 +135,25 @@ fun CategoryPickerSheet(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             )
+            if (teach != null) {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .toggleable(value = teach.value, role = Role.Switch, onValueChange = { teach.value = it })
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(if (teach.value) "Teach this merchant" else "Just this one")
+                        Text(
+                            if (teach.value) "Its other and future purchases get the same category."
+                            else "Only this purchase is filed; the merchant is not remembered.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = teach.value, onCheckedChange = null)
+                }
+            }
             val needle = query.trim()
             val shown = remember(tree, needle, kind) { filterTree(tree, needle, kind) }
             LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {

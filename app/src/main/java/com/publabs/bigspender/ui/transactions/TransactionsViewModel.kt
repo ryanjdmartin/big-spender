@@ -99,13 +99,16 @@ class TransactionsViewModel(
     }
 
     /** The user's pick for [ids] (null clears the category). Reports how far the choice spread. */
-    fun categorize(ids: Collection<String>, subcategoryId: String?) = guarded {
+    fun categorize(ids: Collection<String>, subcategoryId: String?, teach: Boolean = true) = guarded {
         val idList = ids.toList()
         if (idList.isEmpty()) return@guarded
         if (idList.size == 1) {
-            val result = container.categorization.setManualCategory(idList.single(), subcategoryId)
+            val result = container.categorization.setManualCategory(idList.single(), subcategoryId, teach = teach)
             val others = result?.alsoCategorized?.size ?: 0
             if (others > 0) say("Also categorised $others ${if (others == 1) "other" else "others"} from ${result!!.transaction.merchant.ifBlank { "this merchant" }}")
+        } else if (!teach) {
+            val done = idList.mapNotNull { transactions.setCategory(it, subcategoryId, CategorySource.MANUAL, learn = false) }
+            say("Categorised ${done.size}, without teaching their merchants")
         } else {
             val done = transactions.setCategoryForAll(idList, subcategoryId, CategorySource.MANUAL)
             var others = 0

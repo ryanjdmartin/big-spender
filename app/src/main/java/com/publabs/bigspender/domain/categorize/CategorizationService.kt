@@ -257,15 +257,19 @@ class CategorizationService(
      * The user picked a category by hand: stores it as MANUAL, teaches the merchant index, and
      * (with [applyToSameMerchant]) gives the same category, as INDEX, to the other transactions of
      * that merchant that are still uncategorised. Passing null clears the category and teaches nothing.
+     * With [teach] false only this transaction changes: a one-off (a gift bought at a shop that is
+     * usually for yourself) that must not become what the merchant means.
      * Returns null when the transaction does not exist.
      */
     suspend fun setManualCategory(
         transactionId: String,
         subcategoryId: String?,
         applyToSameMerchant: Boolean = true,
+        teach: Boolean = true,
     ): ManualCategoryResult? {
-        val updated = transactions.setCategory(transactionId, subcategoryId, CategorySource.MANUAL) ?: return null
-        val others = if (subcategoryId != null && applyToSameMerchant) {
+        val updated = transactions.setCategory(transactionId, subcategoryId, CategorySource.MANUAL, learn = teach)
+            ?: return null
+        val others = if (subcategoryId != null && applyToSameMerchant && teach) {
             applyMappingToUncategorized(updated.normalizedMerchant)
         } else {
             emptyList()

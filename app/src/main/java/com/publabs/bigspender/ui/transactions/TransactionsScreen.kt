@@ -22,7 +22,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.CompareArrows
-import androidx.compose.material.icons.automirrored.outlined.FactCheck
 import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowDropDown
@@ -71,9 +70,10 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.publabs.bigspender.data.model.CategoryKind
 import com.publabs.bigspender.data.model.Direction
 import com.publabs.bigspender.data.model.LinkType
-import com.publabs.bigspender.ui.components.InboxButton
+import com.publabs.bigspender.ui.components.TabActions
 import com.publabs.bigspender.ui.components.AppScreen
 import com.publabs.bigspender.ui.components.CategoryLookup
 import com.publabs.bigspender.ui.components.CategoryPickerSheet
@@ -94,7 +94,8 @@ import java.time.YearMonth
 
 /** What the picker sheet is open for. */
 private sealed interface PickerTarget {
-    data class Rows(val ids: Set<String>, val allowClear: Boolean) : PickerTarget
+    /** [income]: every row is money in, so the picker opens on the income categories. */
+    data class Rows(val ids: Set<String>, val allowClear: Boolean, val income: Boolean = false) : PickerTarget
     data object Filter : PickerTarget
 }
 
@@ -133,7 +134,11 @@ fun TransactionsScreen(
                         IconButton(onClick = viewModel::clearSelection) { Icon(Icons.Outlined.Close, contentDescription = "Clear selection") }
                     },
                     actions = {
-                        IconButton(onClick = { picker = PickerTarget.Rows(state.selection, allowClear = true) }) {
+                        IconButton(onClick = {
+                            val chosen = state.groups.orEmpty().flatMap { it.rows }.filter { it.tx.id in state.selection }
+                            val income = chosen.isNotEmpty() && chosen.all { it.tx.direction == Direction.INCOME }
+                            picker = PickerTarget.Rows(state.selection, allowClear = true, income = income)
+                        }) {
                             Icon(Icons.AutoMirrored.Outlined.Label, contentDescription = "Categorise selected")
                         }
                         IconButton(onClick = { viewModel.setExcluded(state.selection, true) }) {
@@ -178,10 +183,7 @@ fun TransactionsScreen(
                         }
                     },
                     actions = {
-                        IconButton(onClick = onTriage) {
-                            Icon(Icons.AutoMirrored.Outlined.FactCheck, contentDescription = "Sort out uncategorised transactions")
-                        }
-                        if (onBack == null) InboxButton()
+                        if (onBack == null) TabActions()
                     },
                 )
             }
@@ -235,7 +237,11 @@ fun TransactionsScreen(
                                 onLongClick = { viewModel.toggleSelected(row.tx.id) },
                                 onCategory = {
                                     if (row.splitCount > 0) onOpen(row.tx.id)
-                                    else picker = PickerTarget.Rows(setOf(row.tx.id), allowClear = row.tx.subcategoryId != null)
+                                    else picker = PickerTarget.Rows(
+                                        setOf(row.tx.id),
+                                        allowClear = row.tx.subcategoryId != null,
+                                        income = row.tx.direction == Direction.INCOME,
+                                    )
                                 },
                             )
                         }
@@ -255,13 +261,16 @@ fun TransactionsScreen(
         }
     }
 
+    val teach = remember(picker) { mutableStateOf(true) }
     when (val target = picker) {
         is PickerTarget.Rows -> CategoryPickerSheet(
+            teach = teach,
+            initialKind = if (target.income) CategoryKind.INCOME else CategoryKind.EXPENSE,
             title = if (target.ids.size == 1) "Choose a category" else "Categorise ${target.ids.size} transactions",
             allowClear = target.allowClear,
             onPick = { subcategoryId ->
                 picker = null
-                viewModel.categorize(target.ids, subcategoryId)
+                viewModel.categorize(target.ids, subcategoryId, teach.value)
             },
             onDismiss = { picker = null },
         )

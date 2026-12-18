@@ -7,7 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.AddAPhoto
 import androidx.compose.material.icons.outlined.Insights
-import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -45,7 +45,7 @@ private val TABS = listOf(
     Tab(Routes.OVERVIEW, "Overview", Icons.Outlined.Insights),
     Tab(Routes.TRANSACTIONS, "Transactions", Icons.AutoMirrored.Outlined.ReceiptLong),
     Tab(Routes.IMPORT, "Import", Icons.Outlined.AddAPhoto),
-    Tab(Routes.MORE, "More", Icons.Outlined.MoreHoriz),
+    Tab(Routes.CATEGORIES, "Categories", Icons.Outlined.Category),
 )
 
 /**
@@ -53,8 +53,8 @@ private val TABS = listOf(
  *
  * Each feature area registers its own destinations through a `NavGraphBuilder.xxxGraph(nav)`
  * extension living in its package (ui/overview, ui/transactions, ui/manage, ui/importing, ui/inbox,
- * ui/chat, ui/settings); this file only lists them. The Inbox is opened from the top-right icon of the
- * tab screens (`InboxButton`); its dot comes from `ui/inbox/InboxNav.kt: inboxBadgeCount(container)`.
+ * ui/chat, ui/settings); this file only lists them. The Inbox and the non-tab screens open from the top-right
+ * icons of the tab screens (`TabActions`); its dot comes from `ui/inbox/InboxNav.kt: inboxBadgeCount(container)`.
  */
 @Composable
 fun BigSpenderRoot() {
@@ -67,25 +67,31 @@ fun BigSpenderRoot() {
     val inboxCount by inboxFlow.collectAsStateWithLifecycle(initialValue = 0)
 
     val inboxAccess = remember(inboxCount, navController) {
-        InboxAccess(inboxCount) { navController.navigate(Routes.INBOX) { launchSingleTop = true } }
+        InboxAccess(
+            waiting = inboxCount,
+            open = { navController.navigate(Routes.INBOX) { launchSingleTop = true } },
+            navigate = { route -> navController.navigate(route) { launchSingleTop = true } },
+        )
     }
     CompositionLocalProvider(LocalInboxAccess provides inboxAccess) {
     Scaffold(
         bottomBar = {
             NavigationBar {
                 TABS.forEach { tab ->
-                    // "more/..." routes keep the More tab highlighted.
+                    // A tab stays highlighted on its own sub-screens ("transactions/...").
                     val selected = currentDestination?.hierarchy?.any { dest ->
                         dest.route == tab.route || dest.route?.startsWith(tab.route + "/") == true
                     } == true
                     NavigationBarItem(
                         selected = selected,
                         onClick = {
+                            // The Inbox and the menu's screens sit on top of a tab; close them
+                            // so they are not saved (and later restored) as part of that tab.
+                            Routes.OVERLAYS.forEach { navController.popBackStack(it, inclusive = true) }
                             navController.navigate(tab.route) {
                                 popUpTo(navController.graph.findStartDestination().id) { saveState = true }
                                 launchSingleTop = true
-                                // More always opens on its menu, not on the screen last left there.
-                                restoreState = tab.route != Routes.MORE
+                                restoreState = true
                             }
                         },
                         icon = { Icon(tab.icon, contentDescription = null) },

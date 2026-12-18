@@ -8,18 +8,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -45,7 +41,7 @@ import com.publabs.bigspender.ui.importing.plural
 @Composable
 fun InboxScreen(
     onBack: () -> Unit,
-    onOpenTransactions: () -> Unit,
+    onOpenUncategorized: () -> Unit,
     onOpenImport: () -> Unit,
     onReviewBatch: (String) -> Unit,
 ) {
@@ -58,13 +54,6 @@ fun InboxScreen(
         title = "Inbox",
         onBack = onBack,
         snackbar = snackbar,
-        actions = {
-            if (state.scanning) {
-                CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp)
-            } else {
-                IconButton(onClick = vm::rescan) { Icon(Icons.Outlined.Refresh, contentDescription = "Re-scan for transfers and reimbursements") }
-            }
-        },
     ) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(bottom = 24.dp)) {
             if (!state.loading && state.isEmpty) {
@@ -95,11 +84,11 @@ fun InboxScreen(
             }
             if (state.uncategorized > 0) {
                 item(key = "uncategorized") {
-                    Card(onClick = onOpenTransactions, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    Card(onClick = onOpenUncategorized, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
                         ListItem(
                             colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
                             headlineContent = { Text("${plural(state.uncategorized, "transaction")} without a category") },
-                            supportingContent = { Text("Categorise them in Transactions; each choice teaches the merchant for next time.") },
+                            supportingContent = { Text("Go through them one merchant at a time.") },
                             trailingContent = { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null) },
                         )
                     }
@@ -119,22 +108,40 @@ fun InboxScreen(
                 }
             }
 
-            item(key = "log-header") {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    SectionHeader("Activity", Modifier.weight(1f))
-                    TextButton(onClick = vm::rescan, enabled = !state.scanning, modifier = Modifier.padding(end = 8.dp)) {
-                        Text(if (state.scanning) "Scanning" else "Re-scan")
-                    }
-                }
+        }
+    }
+}
+
+/**
+ * Every link made between transactions (transfers, card payments, reimbursements), newest first.
+ * Links applied automatically only appear here, not in the Inbox; each can be undone.
+ */
+@Composable
+fun LinksLogScreen(onBack: () -> Unit) {
+    val vm = containerViewModel { InboxViewModel(it) }
+    val state by vm.state.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+    MessageEffect(state.message, snackbar, vm::messageShown)
+
+    FeatureScaffold(
+        title = "Transfers & payments",
+        onBack = onBack,
+        snackbar = snackbar,
+        actions = {
+            TextButton(onClick = vm::rescan, enabled = !state.scanning) { Text(if (state.scanning) "Scanning" else "Re-scan") }
+        },
+    ) { padding ->
+        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(bottom = 24.dp)) {
+            item(key = "intro") {
+                Text(
+                    "Money moved between your own accounts, card payments and reimbursements are linked so they do not count as spending or income. Anything linked wrongly can be undone here.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
             }
             if (state.log.isEmpty() && !state.loading) {
-                item(key = "log-empty") {
-                    Text(
-                        "No links yet. Transfers, card payments and reimbursements that are linked show here, each with an Undo.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                    )
-                }
+                item(key = "log-empty") { Text("No links yet.", modifier = Modifier.padding(horizontal = 16.dp)) }
             }
             items(state.log, key = { "l-" + it.link.id }) { card ->
                 LogRow(card, busy = card.link.id in state.busy, onUndo = { vm.undo(card.link.id) })
