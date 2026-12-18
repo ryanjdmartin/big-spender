@@ -1,6 +1,7 @@
 package com.publabs.bigspender.ui.transactions
 
 import com.publabs.bigspender.data.entity.Transaction
+import com.publabs.bigspender.data.model.CategorySource
 import com.publabs.bigspender.data.model.Direction
 import com.publabs.bigspender.data.model.TransactionFilter
 import java.time.LocalDate
@@ -57,7 +58,20 @@ data class TxFilterState(
     }
 }
 
-data class TxRow(val tx: Transaction, val accountName: String, val splitCount: Int)
+data class TxRow(
+    val tx: Transaction,
+    val accountName: String,
+    val splitCount: Int,
+    /** Filed by hand as an exception: the merchant is not taught this category. */
+    val oneOff: Boolean = false,
+)
+
+/**
+ * A hand-made choice that is not what the merchant index says for that merchant
+ * ([taughtSubcategoryId], null when the merchant is not in the index): a "just this one" filing.
+ */
+fun isOneOff(tx: Transaction, taughtSubcategoryId: String?): Boolean =
+    tx.categorySource == CategorySource.MANUAL && tx.subcategoryId != null && tx.subcategoryId != taughtSubcategoryId
 
 /** The rows of one day, newest day first, with the day's net of what is listed. */
 data class DayGroup(val date: LocalDate, val netCents: Long, val rows: List<TxRow>)

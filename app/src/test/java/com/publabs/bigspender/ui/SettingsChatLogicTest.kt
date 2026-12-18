@@ -4,7 +4,10 @@ import com.publabs.bigspender.ai.ChartPoint
 import com.publabs.bigspender.ai.ChartSeries
 import com.publabs.bigspender.ai.ChartSpec
 import com.publabs.bigspender.ai.ChartType
+import com.publabs.bigspender.ai.ActionKind
+import com.publabs.bigspender.ai.ActionStatus
 import com.publabs.bigspender.ai.ChatAnswer
+import com.publabs.bigspender.ai.ProposedAction
 import com.publabs.bigspender.data.entity.Transaction
 import com.publabs.bigspender.data.entity.TransactionSplit
 import com.publabs.bigspender.data.model.Direction
@@ -107,6 +110,34 @@ class SettingsChatLogicTest {
         val damaged = ChatContentCodec.encode(answer).dropLast(10)
         assertEquals(answer.text, ChatContentCodec.decode(damaged).text)
         assertNull(ChatContentCodec.decode(damaged).chart)
+    }
+
+    @Test
+    fun `proposed changes and their decisions survive storage and are retold to the model`() {
+        val chart = ChartSpec(ChartType.BAR, "By category", listOf(ChartSeries("Spending", listOf(ChartPoint("Food", 1200)))))
+        val pending = ProposedAction(
+            id = "a1", kind = ActionKind.LINK, title = "Link as a transfer", details = listOf("2026-03-12 · Transfer · \$300.00 out"),
+            transactionIds = listOf("i1", "i2"), linkType = LinkType.INTERNAL_TRANSFER,
+        )
+        val done = ProposedAction(
+            id = "a2", kind = ActionKind.CATEGORIZE, title = "File 1 transaction under Food > Grocery", transactionIds = listOf("u1"),
+            subcategoryId = "grocery", teach = true, status = ActionStatus.DONE, outcome = "Filed 1.",
+        )
+        val answer = ChatAnswer("Two things to tidy.", chart, listOf(pending, done))
+        assertEquals(answer, ChatContentCodec.decode(ChatContentCodec.encode(answer)))
+        assertEquals(ChatAnswer("No chart.", null, listOf(pending)), ChatContentCodec.decode(ChatContentCodec.encode(ChatAnswer("No chart.", null, listOf(pending)))))
+
+        val retold = ChatContentCodec.historyText(answer)
+        assertTrue(retold.startsWith("Two things to tidy."))
+        assertTrue(retold.contains("[Proposed: Link as a transfer - not decided yet]"))
+        assertTrue(retold.contains("[Proposed: File 1 transaction under Food > Grocery - confirmed and applied]"))
+        assertEquals("Plain.", ChatContentCodec.historyText(ChatAnswer("Plain.")))
+
+        // Damaged proposals are dropped; the text and chart stay.
+        val damaged = ChatContentCodec.decode(ChatContentCodec.encode(answer).dropLast(5))
+        assertEquals("Two things to tidy.", damaged.text)
+        assertEquals(chart, damaged.chart)
+        assertTrue(damaged.actions.isEmpty())
     }
 
     @Test

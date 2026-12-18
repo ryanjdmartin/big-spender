@@ -100,7 +100,7 @@ class SpendingChatTest {
         override suspend fun search(text: String?, from: LocalDate?, to: LocalDate?, limit: Int): List<TransactionHit> {
             searches += text
             return rows.filter { text == null || it.merchant.contains(text, ignoreCase = true) }.sortedByDescending { it.date }.take(limit).map {
-                TransactionHit(it.date, it.merchant, it.merchant.uppercase(), it.amountCents, it.direction, it.accountId, it.subcategoryId, it.excluded, it.linkGroupId != null, it.provisional)
+                TransactionHit(it.date, it.merchant, it.merchant.uppercase(), it.amountCents, it.direction, it.accountId, it.subcategoryId, it.excluded, it.linkGroupId != null, it.provisional, id = it.transactionId)
             }
         }
     }
@@ -231,6 +231,51 @@ class SpendingChatTest {
         assertTrue(tool("spending_summary", """{"from":"2026-03-01","to":"2026-03-31","group_by":"category","filters":{"category":"Travel"}}""").content.contains("Food, Health, Income"))
     }
 
+    @Test
+    fun `propose tools record a change for the user to confirm and never take real ids from the model`() = runBlocking {
+        val box = SpendingToolbox(data, today)
+        fun run(name: String, input: String) = runBlocking { box.run(name, json(input)) }
+
+        // Ids only exist after a search has returned them.
+        assertTrue(run("propose_categorize", """{"transaction_ids":["T1"],"subcategory":"Grocery"}""").isError)
+        assertTrue(run("propose_categorize", """{"transaction_ids":["u1"],"subcategory":"Grocery"}""").isError)
+
+        val found = json(run("search_transactions", """{"uncategorised_only":true,"text":"zqx"}""").content)
+        val code = found.objects("transactions").single().str("id")
+        assertEquals("T1", code)
+
+        assertTrue(run("propose_categorize", """{"transaction_ids":["T1"],"subcategory":"Travel"}""").isError)
+        val proposed = run("propose_categorize", """{"transaction_ids":["t1"],"subcategory":"Food > Grocery"}""")
+        assertFalse(proposed.content, proposed.isError)
+        assertTrue(proposed.content.contains("not applied"))
+        val categorize = box.actions.single()
+        assertEquals(ActionKind.CATEGORIZE, categorize.kind)
+        assertEquals(listOf("u1"), categorize.transactionIds)
+        assertEquals("grocery", categorize.subcategoryId)
+        assertFalse(categorize.teach)
+        assertEquals(ActionStatus.PENDING, categorize.status)
+        assertEquals("File 1 transaction under Food > Grocery", categorize.title)
+        assertEquals(listOf("2026-03-08 · Zqx Holdings · $15.00 out"), categorize.details)
+
+        // A transfer needs both sides, and an already linked row cannot be linked again.
+        assertTrue(run("propose_link", """{"transaction_ids":["T1"],"type":"transfer"}""").isError)
+        run("search_transactions", """{"text":"transfer"}""")
+        assertTrue(run("propose_link", """{"transaction_ids":["T2","T3"],"type":"transfer"}""").isError)
+        assertFalse(run("propose_link", """{"transaction_ids":["T1"],"type":"card_payment"}""").isError)
+        assertEquals(LinkType.CARD_PAYMENT, box.actions.last().linkType)
+
+        assertFalse(run("propose_exclusion", """{"transaction_ids":["T1"]}""").isError)
+        assertEquals(ActionKind.EXCLUDE, box.actions.last().kind)
+        assertFalse(run("propose_exclusion", """{"transaction_ids":["T1"],"exclude":false}""").isError)
+        assertEquals(ActionKind.INCLUDE, box.actions.last().kind)
+
+        assertTrue(run("propose_rule", """{"text":"zq","subcategory":"Grocery"}""").isError)
+        assertFalse(run("propose_rule", """{"text":"zqx hold","subcategory":"Grocery"}""").isError)
+        assertEquals("zqx hold", box.actions.last().pattern)
+        assertEquals(5, box.actions.size)
+        assertEquals(listOf("a1", "a2", "a3", "a4", "a5"), box.actions.map { it.id })
+    }
+
     // ---- the loop ----------------------------------------------------------------------------
 
     @Test
@@ -267,7 +312,7 @@ class SpendingChatTest {
         assertNull(first["tool_choice"])
         assertEquals("ephemeral", first.obj("cache_control")!!.str("type"))
         assertEquals(
-            listOf("list_categories", "spending_summary", "compare_periods", "search_transactions", "budget_status", "show_chart"),
+            listOf("list_categories", "spending_summary", "compare_periods", "search_transactions", "budget_status", "show_chart", "propose_categorize", "propose_exclusion", "propose_link", "propose_rule"),
             first.objects("tools").map { it.str("name") },
         )
         assertTrue(first.objects("tools").all { it.obj("input_schema")!!.str("type") == "object" && it.str("description")!!.length > 40 })

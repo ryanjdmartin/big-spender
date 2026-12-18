@@ -26,6 +26,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.foundation.selection.toggleable
@@ -87,7 +89,7 @@ class CategoryPickerViewModel(
 
 /**
  * Bottom sheet for choosing a subcategory: recently used ones as chips, a search box, and the
- * two-level list (expense / income). [onPick] gets the subcategory id, or null from "Remove
+ * two-level list, chosen by [initialKind] (see [filterTree]). [onPick] gets the subcategory id, or null from "Remove
  * category" (shown with [allowClear]). With [onPickCategory] each category header is selectable
  * too (used by filters). With [teach] a switch chooses between teaching the merchant (on) and
  * filing just this one; the caller reads it in [onPick]. The sheet does not close itself: close it from the callbacks.
@@ -99,7 +101,7 @@ fun CategoryPickerSheet(
     onDismiss: () -> Unit,
     title: String = "Choose a category",
     allowClear: Boolean = false,
-    initialKind: CategoryKind = CategoryKind.EXPENSE,
+    initialKind: CategoryKind? = null,
     onPickCategory: ((Category) -> Unit)? = null,
     teach: MutableState<Boolean>? = null,
 ) {
@@ -108,7 +110,7 @@ fun CategoryPickerSheet(
     val recent by viewModel.recent.collectAsStateWithLifecycle()
     val lookup = remember(tree) { CategoryLookup(tree) }
     var query by rememberSaveable { mutableStateOf("") }
-    var kind by rememberSaveable { mutableStateOf(initialKind) }
+    val kind = initialKind
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -136,22 +138,28 @@ fun CategoryPickerSheet(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             )
             if (teach != null) {
-                Row(
-                    Modifier.fillMaxWidth()
-                        .toggleable(value = teach.value, role = Role.Switch, onValueChange = { teach.value = it })
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp),
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(if (teach.value) "Teach this merchant" else "Just this one")
-                        Text(
-                            if (teach.value) "Its other and future purchases get the same category."
-                            else "Only this purchase is filed; the merchant is not remembered.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    Row(
+                        Modifier
+                            .toggleable(value = teach.value, role = Role.Switch, onValueChange = { teach.value = it })
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Switch(checked = teach.value, onCheckedChange = null)
+                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                            Text(if (teach.value) "Teach this merchant" else "Just this one", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                if (teach.value) "Its other and future purchases get the same category."
+                                else "Only this purchase is filed. If you had taught the merchant this category, that is undone.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
                     }
-                    Switch(checked = teach.value, onCheckedChange = null)
                 }
             }
             val needle = query.trim()
@@ -175,12 +183,6 @@ fun CategoryPickerSheet(
                             }
                         }
                     }
-                    item(key = "kind") {
-                        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(selected = kind == CategoryKind.EXPENSE, onClick = { kind = CategoryKind.EXPENSE }, label = { Text("Expenses") })
-                            FilterChip(selected = kind == CategoryKind.INCOME, onClick = { kind = CategoryKind.INCOME }, label = { Text("Income") })
-                        }
-                    }
                 }
                 if (shown.isEmpty()) {
                     item(key = "empty") {
@@ -192,7 +194,23 @@ fun CategoryPickerSheet(
                         )
                     }
                 }
-                shown.forEach { node ->
+                shown.forEachIndexed { index, node ->
+                    // Both kinds can be listed (see filterTree): say where the second one starts.
+                    val kindHere = node.category.kind
+                    if (index > 0 && shown[index - 1].category.kind != kindHere) {
+                        item(key = "kind-$kindHere") {
+                            Text(
+                                when {
+                                    kindHere == CategoryKind.INCOME -> "Income"
+                                    kind == CategoryKind.INCOME -> "Expenses, for a refund"
+                                    else -> "Expenses"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+                            )
+                        }
+                    }
                     item(key = "c-" + node.category.id) {
                         Row(
                             Modifier
@@ -231,9 +249,23 @@ fun CategoryPickerSheet(
     }
 }
 
-/** With a search text: matching subcategories (or whole matching categories) of both kinds; otherwise the [kind] tab. */
-internal fun filterTree(tree: List<CategoryWithSubcategories>, needle: String, kind: CategoryKind): List<CategoryWithSubcategories> {
-    if (needle.isEmpty()) return tree.filter { it.category.kind == kind }
+/**
+ * What the picker lists. With a search text: matching subcategories (or whole matching categories)
+ * of both kinds. Otherwise by the direction of what is being filed, with no switch to flip:
+ * money out ([kind] EXPENSE) gets the expense categories; money in gets the income categories and
+ * then the expense ones, because a refund belongs under the expense it reverses; with no
+ * direction (a rule, a filter) everything is listed, expenses first.
+ */
+internal fun filterTree(tree: List<CategoryWithSubcategories>, needle: String, kind: CategoryKind?): List<CategoryWithSubcategories> {
+    if (needle.isEmpty()) {
+        val expenses = tree.filter { it.category.kind == CategoryKind.EXPENSE }
+        val income = tree.filter { it.category.kind == CategoryKind.INCOME }
+        return when (kind) {
+            CategoryKind.EXPENSE -> expenses
+            CategoryKind.INCOME -> income + expenses
+            null -> expenses + income
+        }
+    }
     return tree.mapNotNull { node ->
         if (node.category.name.contains(needle, ignoreCase = true)) return@mapNotNull node
         val subs = node.subcategories.filter { it.name.contains(needle, ignoreCase = true) }

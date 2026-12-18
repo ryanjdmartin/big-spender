@@ -8,7 +8,9 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /**
- * "Ask your data": a tool-use loop on the smart model. Claude decides which local tool to call
+ * The assistant: a tool-use loop on the smart model. It answers questions and, through the
+ * `propose_*` tools, suggests changes that the user confirms in the chat; the loop itself never
+ * writes anything. Claude decides which local tool to call
  * ([SpendingToolbox]); the tools compute every figure from the database and the model writes the
  * answer around them. Rows that are another person's secret gift never reach this phone, so the
  * tools cannot leak them.
@@ -60,8 +62,11 @@ internal class ClaudeSpendingChat(
             if (response.stopReason != "tool_use" || calls.isEmpty() || lastStep) {
                 // A tool call cut off at the output limit has incomplete arguments: never run it.
                 if (response.stopReason == "max_tokens" && calls.isNotEmpty()) client.checkCompleted(response)
-                val text = response.text.trim().ifEmpty { "I could not work out an answer to that. Try asking it another way." }
-                return ChatAnswer(text, toolbox.chart)
+                val actions = toolbox.actions.toList()
+                val text = response.text.trim().ifEmpty {
+                    if (actions.isEmpty()) "I could not work out an answer to that. Try asking it another way." else "Here is what I suggest."
+                }
+                return ChatAnswer(text, toolbox.chart, actions)
             }
             messages += buildJsonObject {
                 put("role", "assistant")
@@ -125,7 +130,16 @@ internal class ClaudeSpendingChat(
         private val NO_TOOLS = buildJsonObject { put("type", "none") }
 
         val INSTRUCTIONS = """
-            You answer questions about a household's own spending and income inside their private budgeting app. The household is two people in Guelph, Ontario, Canada; all amounts are Canadian dollars. Their bank and card transactions are stored on the phone, sorted into the household's categories and subcategories, and you reach them only through the tools provided. The people asking know their own lives but not the data's details, and they are usually glancing at a phone, so they want the figure and what it means, not a report.
+            You are the assistant inside a household's private budgeting app. The household is two people in Guelph, Ontario, Canada; all amounts are Canadian dollars. Their bank and card transactions are stored on the phone, sorted into the household's categories and subcategories, and you reach them only through the tools provided. You do two things: answer questions about their spending and income, and help tidy the data by proposing changes for them to approve. The people asking know their own lives but not the data's details, and they are usually glancing at a phone, so they want the figure, or the fix, and what it means, not a report.
+
+            Proposing changes
+            You cannot change anything yourself. The propose tools put a card under your answer with Confirm and Dismiss buttons, and the app makes the change only if the user confirms. So say what you are proposing and why, and never say that something has been filed, linked, excluded or added. Earlier answers in the conversation end with a note of what was proposed and whether it was confirmed.
+            - Find the transactions with search_transactions first; each row has an id such as T3, and the propose tools take those ids. Ids are only valid within the current question, so search again instead of reusing ids from memory.
+            - propose_categorize files particular transactions. Leave teach_merchant false unless the user wants that merchant always filed that way.
+            - propose_rule is for "always file X under Y" when the bank text is distinctive.
+            - propose_link is for two sides of the same money: a transfer between their own accounts, a card payment, or a reimbursement and the expense it repays. Check that amounts and dates fit before proposing.
+            - propose_exclusion is for things that should not count at all and are not one of those links.
+            Propose only what the user asked for or clearly agreed to explore, and group related rows into one proposal instead of one card per row. If you are unsure which transactions they mean, list the candidates and ask.
 
             Getting the numbers
             Every figure in your answer has to come from a tool result in this conversation. The tools do the adding, comparing and percentages and return finished amounts; quote those amounts as given. Do not add up, subtract or average listed rows or groups yourself. If the figure you need is not in a result, call a tool again with different dates, grouping or filters so that it is. If a tool reports an error, fix the arguments and try again. Figures from earlier answers in the conversation may be stale, so look them up again if a new question depends on them.
@@ -136,6 +150,7 @@ internal class ClaudeSpendingChat(
             - Finding particular purchases or seeing what is behind a number: search_transactions.
             - Over or under budget, or how much is left: budget_status.
             - When a filter needs an exact category, subcategory or account name you have not seen yet: list_categories.
+            - Rows that still need a category: search_transactions with uncategorised_only.
             Independent lookups can be requested together in one turn.
 
             Dates

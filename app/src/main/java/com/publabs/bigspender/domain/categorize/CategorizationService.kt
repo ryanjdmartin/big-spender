@@ -258,7 +258,9 @@ class CategorizationService(
      * (with [applyToSameMerchant]) gives the same category, as INDEX, to the other transactions of
      * that merchant that are still uncategorised. Passing null clears the category and teaches nothing.
      * With [teach] false only this transaction changes: a one-off (a gift bought at a shop that is
-     * usually for yourself) that must not become what the merchant means.
+     * usually for yourself) that must not become what the merchant means. If the merchant had been
+     * taught this very category by hand, that lesson is taken back: the index entry is deleted and
+     * the merchant's other transactions that got the category from it are uncategorised again.
      * Returns null when the transaction does not exist.
      */
     suspend fun setManualCategory(
@@ -269,12 +271,40 @@ class CategorizationService(
     ): ManualCategoryResult? {
         val updated = transactions.setCategory(transactionId, subcategoryId, CategorySource.MANUAL, learn = teach)
             ?: return null
+        if (!teach && subcategoryId != null) unteach(updated.normalizedMerchant, subcategoryId)
         val others = if (subcategoryId != null && applyToSameMerchant && teach) {
             applyMappingToUncategorized(updated.normalizedMerchant)
         } else {
             emptyList()
         }
         return ManualCategoryResult(updated, others)
+    }
+
+    /**
+     * Gives transactions the name the current [MerchantNormalizer] produces for a processor-code
+     * descriptor ("PayPal TFSAR8UJ") where an earlier build stored the processor or the code alone.
+     * Names edited by hand are something else and are left. Returns how many rows changed.
+     */
+    suspend fun renameProcessorCodeMerchants(): Int {
+        var changed = 0
+        transactions.query(TransactionFilter(limit = Int.MAX_VALUE)).forEach { t ->
+            val now = MerchantNormalizer.processorCode(t.rawDescription) ?: return@forEach
+            if (t.normalizedMerchant == now.key) return@forEach
+            if (t.normalizedMerchant !in MerchantNormalizer.staleProcessorKeys(now)) return@forEach
+            transactions.update(t.id) { it.copy(merchant = now.display, normalizedMerchant = now.key) }
+            changed++
+        }
+        return changed
+    }
+
+    private suspend fun unteach(normalizedMerchant: String, subcategoryId: String) {
+        if (normalizedMerchant.isBlank()) return
+        val mapping = merchantMappings.lookup(normalizedMerchant) ?: return
+        if (mapping.source != MappingSource.MANUAL || mapping.subcategoryId != subcategoryId) return
+        merchantMappings.delete(mapping.id)
+        transactions.query(TransactionFilter(subcategoryId = subcategoryId, limit = Int.MAX_VALUE))
+            .filter { it.normalizedMerchant == normalizedMerchant && it.categorySource == CategorySource.INDEX }
+            .forEach { transactions.setCategory(it.id, null, CategorySource.NONE) }
     }
 
     /**

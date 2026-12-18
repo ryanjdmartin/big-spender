@@ -25,6 +25,8 @@ object MerchantNormalizer {
         // Amazon marketplace: the order id follows with or without an asterisk ("CA*BB49..", "Cabb49..").
         if (AMZN_MKTP.containsMatchIn(collapsed)) return NormalizedMerchant("Amzn Mktp", "amzn mktp")
 
+        processorCode(collapsed)?.let { return it }
+
         var s = collapsed
         s = stripPrefixes(s)
         s = stripAsteriskReferences(s)
@@ -45,6 +47,32 @@ object MerchantNormalizer {
         return NormalizedMerchant(display = toDisplay(s), key = keyOf(s))
     }
 
+    /**
+     * "PAYPAL * TFSAR8UJ": a payment processor followed by nothing but a code. The code is the
+     * processor's own name for the merchant and repeats on every purchase from it, so it is kept
+     * ("PayPal TFSAR8UJ"): dropping it would merge every such merchant into one "PayPal", and
+     * dropping the processor would leave a meaningless name. Null for any other descriptor.
+     */
+    fun processorCode(rawDescription: String): NormalizedMerchant? {
+        val collapsed = rawDescription.trim().replace(WHITESPACE, " ")
+        val m = PROCESSOR_PREFIX.find(collapsed) ?: return null
+        val rest = collapsed.substring(m.range.last + 1).trim()
+        if (' ' in rest || !looksLikeReference(rest)) return null
+        val processor = when (m.value.trim().trimEnd('*').trim().uppercase()) {
+            "SQ" -> "Square"
+            "TST" -> "Toast"
+            else -> "PayPal"
+        }
+        val code = rest.uppercase()
+        return NormalizedMerchant(display = "$processor $code", key = keyOf("$processor $code"))
+    }
+
+    /** Names an earlier build gave such a descriptor: the processor alone, or the code alone. */
+    fun staleProcessorKeys(current: NormalizedMerchant): Set<String> {
+        val (processor, code) = current.key.split(' ', limit = 2).let { it.first() to it.last() }
+        return setOf(processor, code)
+    }
+
     /** The index key for an already clean merchant name (e.g. one the user typed). */
     fun keyOf(name: String): String =
         name.lowercase()
@@ -58,15 +86,6 @@ object MerchantNormalizer {
         var s = input
         PROCESSOR_PREFIX.find(s)?.let { m ->
             val rest = s.substring(m.range.last + 1).trim()
-            // "PAYPAL * TFSAR8UJ": nothing but a reference code follows, so the processor is the
-            // only name there is.
-            if (' ' !in rest && looksLikeReference(rest)) {
-                return when (m.value.trim().trimEnd('*').trim().uppercase()) {
-                    "SQ" -> "Square"
-                    "TST" -> "Toast"
-                    else -> "PayPal"
-                }
-            }
             if (rest.isNotEmpty()) s = rest
         }
         // Shopify descriptors: upper-case "SP " followed by the shop name.

@@ -11,6 +11,7 @@ import com.publabs.bigspender.ingest.CandidateTransaction
 import java.time.LocalDate
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.Serializable
 
 /*
  * Contracts for the Claude-backed features. Implementations (OkHttp + kotlinx.serialization, key
@@ -168,9 +169,36 @@ data class ChartSeries(val name: String, val points: List<ChartPoint>)
 /** A simple chart the chat answer wants drawn. Every series has the same labels in the same order. */
 data class ChartSpec(val type: ChartType, val title: String, val series: List<ChartSeries>)
 
-data class ChatAnswer(val text: String, val chart: ChartSpec? = null)
+enum class ActionKind { CATEGORIZE, EXCLUDE, INCLUDE, LINK, ADD_RULE }
 
-/** "Ask your data": answers questions about spending. The implementation supplies the data context. */
+enum class ActionStatus { PENDING, DONE, DISMISSED, FAILED }
+
+/**
+ * A change the assistant wants to make to the household's data. It is only ever a proposal: the
+ * chat shows it as a card and nothing is written until the user confirms it there.
+ * [title] and [details] are written by code from the rows involved, not by the model.
+ */
+@Serializable
+data class ProposedAction(
+    val id: String,
+    val kind: ActionKind,
+    val title: String,
+    val details: List<String> = emptyList(),
+    val transactionIds: List<String> = emptyList(),
+    val subcategoryId: String? = null,
+    /** CATEGORIZE: also remember the category for these merchants. */
+    val teach: Boolean = false,
+    val linkType: LinkType? = null,
+    /** ADD_RULE: the text a description must contain. */
+    val pattern: String? = null,
+    val status: ActionStatus = ActionStatus.PENDING,
+    /** What happened when it was confirmed. */
+    val outcome: String? = null,
+)
+
+data class ChatAnswer(val text: String, val chart: ChartSpec? = null, val actions: List<ProposedAction> = emptyList())
+
+/** The assistant: answers questions about spending and proposes changes. The implementation supplies the data context. */
 interface SpendingChat {
     suspend fun ask(question: String, history: List<ChatTurn>): ChatAnswer
 }

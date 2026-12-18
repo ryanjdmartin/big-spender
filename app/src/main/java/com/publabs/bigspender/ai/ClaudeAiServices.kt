@@ -93,6 +93,7 @@ internal class RepositorySpendingData(private val container: AppContainer) : Spe
                 excluded = t.excluded,
                 linked = t.linkGroupId != null,
                 provisional = t.provisional,
+                id = t.id,
             )
         }
 }

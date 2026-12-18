@@ -57,6 +57,9 @@ import androidx.lifecycle.viewModelScope
 import com.publabs.bigspender.AppContainer
 import com.publabs.bigspender.ai.ChartSpec
 import com.publabs.bigspender.data.model.ChatRole
+import com.publabs.bigspender.ai.ActionStatus
+import com.publabs.bigspender.ai.ProposedAction
+import androidx.compose.material3.OutlinedCard
 import com.publabs.bigspender.ui.containerViewModel
 import com.publabs.bigspender.ui.importing.FeatureScaffold
 import com.publabs.bigspender.ui.importing.keyboardPadding
@@ -66,7 +69,13 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-data class ChatBubble(val id: String, val fromUser: Boolean, val text: String, val chart: ChartSpec? = null)
+data class ChatBubble(
+    val id: String,
+    val fromUser: Boolean,
+    val text: String,
+    val chart: ChartSpec? = null,
+    val actions: List<ProposedAction> = emptyList(),
+)
 
 data class ChatUiState(
     val loading: Boolean = true,
@@ -74,6 +83,8 @@ data class ChatUiState(
     val sending: Boolean = false,
     val error: String? = null,
     val hasApiKey: Boolean = true,
+    /** "messageId/actionId" of proposals being applied. */
+    val deciding: Set<String> = emptySet(),
 ) {
     /** The last question has no answer and nothing is in flight: offer to ask it again. */
     val unanswered: Boolean get() = !sending && messages.lastOrNull()?.fromUser == true
@@ -87,7 +98,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         session.sending,
         session.error,
         container.settings.observe(),
-    ) { messages, sending, error, settings ->
+        session.deciding,
+    ) { messages, sending, error, settings, deciding ->
         ChatUiState(
             loading = false,
             messages = messages.map { m ->
@@ -95,17 +107,19 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     ChatBubble(m.id, true, m.content)
                 } else {
                     val answer = ChatContentCodec.decode(m.content)
-                    ChatBubble(m.id, false, answer.text, answer.chart)
+                    ChatBubble(m.id, false, answer.text, answer.chart, answer.actions)
                 }
             },
             sending = sending,
             error = error,
             hasApiKey = !settings.claudeApiKey.isNullOrBlank(),
+            deciding = deciding,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatUiState())
 
     fun send(question: String) = session.send(question)
     fun retry() = session.retry()
+    fun decide(messageId: String, actionId: String, confirm: Boolean) = session.decide(messageId, actionId, confirm)
 
     fun clear() {
         viewModelScope.launch {
@@ -117,10 +131,10 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
 private val STARTERS = listOf(
     "How much did we spend last month, by category?",
-    "How has grocery spending changed over the last 6 months?",
     "Which categories are over budget this month?",
-    "What were our biggest purchases this month?",
-    "How does this year's income compare with spending?",
+    "What still needs a category? Suggest where each should go.",
+    "Are there transfers or card payments still counted as spending?",
+    "How has grocery spending changed over the last 6 months?",
 )
 
 @Composable
@@ -145,7 +159,7 @@ fun ChatScreen(onBack: () -> Unit, onSettings: () -> Unit) {
     }
 
     FeatureScaffold(
-        title = "Ask your data",
+        title = "Assistant",
         onBack = onBack,
         actions = {
             if (state.messages.isNotEmpty()) {
@@ -166,7 +180,7 @@ fun ChatScreen(onBack: () -> Unit, onSettings: () -> Unit) {
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(state.messages, key = { it.id }) { Bubble(it) }
+                        items(state.messages, key = { it.id }) { Bubble(it, state.deciding, vm::decide) }
                         if (state.sending) {
                             item(key = "typing") { TypingBubble() }
                         } else if (state.unanswered) {
@@ -180,7 +194,7 @@ fun ChatScreen(onBack: () -> Unit, onSettings: () -> Unit) {
                     OutlinedTextField(
                         value = draft,
                         onValueChange = { draft = it },
-                        placeholder = { Text("Ask about your spending") },
+                        placeholder = { Text("Ask, or say what to fix") },
                         maxLines = 4,
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(onSend = { send() }),
@@ -200,7 +214,7 @@ fun ChatScreen(onBack: () -> Unit, onSettings: () -> Unit) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
             title = { Text("Clear this conversation?") },
-            text = { Text("The questions and answers on this phone are deleted. Your transactions are not affected.") },
+            text = { Text("The conversation on this phone is deleted. Your transactions, and any changes already confirmed, are not affected.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmClear = false
@@ -215,9 +229,9 @@ fun ChatScreen(onBack: () -> Unit, onSettings: () -> Unit) {
 @Composable
 private fun Starters(hasApiKey: Boolean, onSettings: () -> Unit, onPick: (String) -> Unit) {
     Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Ask anything about your spending", style = MaterialTheme.typography.titleMedium)
+        Text("Ask a question, or say what to fix", style = MaterialTheme.typography.titleMedium)
         Text(
-            "Claude answers from your transactions, categories and budgets. Figures come from the data, not from guesses.",
+            "Claude answers from your transactions, categories and budgets, and can suggest changes: filing, rules, links, exclusions. Nothing changes until you confirm it.",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (!hasApiKey) {
@@ -233,7 +247,7 @@ private fun Starters(hasApiKey: Boolean, onSettings: () -> Unit, onPick: (String
 private val BubbleShape = RoundedCornerShape(16.dp)
 
 @Composable
-private fun Bubble(bubble: ChatBubble) {
+private fun Bubble(bubble: ChatBubble, deciding: Set<String>, onDecide: (String, String, Boolean) -> Unit) {
     Box(Modifier.fillMaxWidth(), contentAlignment = if (bubble.fromUser) Alignment.CenterEnd else Alignment.CenterStart) {
         Surface(
             color = if (bubble.fromUser) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -246,7 +260,42 @@ private fun Bubble(bubble: ChatBubble) {
                 } else {
                     SelectionContainer { MarkdownText(bubble.text) }
                     bubble.chart?.let { ChatChart(it, Modifier.padding(top = 6.dp)) }
+                    bubble.actions.forEach { action ->
+                        ActionCard(
+                            action = action,
+                            busy = "${bubble.id}/${action.id}" in deciding,
+                            onConfirm = { onDecide(bubble.id, action.id, true) },
+                            onDismiss = { onDecide(bubble.id, action.id, false) },
+                        )
+                    }
                 }
+            }
+        }
+    }
+}
+
+private const val ACTION_LINES_SHOWN = 6
+
+/** A change the assistant proposes: what it would do, the rows involved, and the user's decision. */
+@Composable
+private fun ActionCard(action: ProposedAction, busy: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    var showAll by rememberSaveable(action.id) { mutableStateOf(false) }
+    OutlinedCard(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(action.title, style = MaterialTheme.typography.titleSmall)
+            val lines = if (showAll) action.details else action.details.take(ACTION_LINES_SHOWN)
+            lines.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            if (action.details.size > ACTION_LINES_SHOWN && !showAll) {
+                TextButton(onClick = { showAll = true }) { Text("Show all ${action.details.size}") }
+            }
+            when (action.status) {
+                ActionStatus.PENDING -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Button(onClick = onConfirm, enabled = !busy) { Text(if (busy) "Working" else "Confirm") }
+                    OutlinedButton(onClick = onDismiss, enabled = !busy) { Text("Dismiss") }
+                }
+                ActionStatus.DONE -> Text("Done. ${action.outcome.orEmpty()}".trim(), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                ActionStatus.DISMISSED -> Text("Dismissed", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                ActionStatus.FAILED -> Text("Not done: ${action.outcome.orEmpty()}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error)
             }
         }
     }
@@ -286,7 +335,7 @@ private fun TypingBubble() {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
             Text(
-                "Looking through your transactions",
+                "Working on it",
                 modifier = Modifier.padding(start = 10.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

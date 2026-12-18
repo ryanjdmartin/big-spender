@@ -33,7 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.automirrored.outlined.Rule
 import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.Link
@@ -87,7 +87,6 @@ val LocalInboxAccess = staticCompositionLocalOf { InboxAccess() }
 private data class MoreItem(val route: String, val label: String, val icon: ImageVector)
 
 private val MORE_ITEMS = listOf(
-    MoreItem(Routes.CHAT, "Ask your data", Icons.AutoMirrored.Outlined.Chat),
     MoreItem(Routes.RULES, "Rules", Icons.AutoMirrored.Outlined.Rule),
     MoreItem(Routes.MERCHANTS, "Learned merchants", Icons.Outlined.School),
     MoreItem(Routes.EXCLUSIONS, "Exclusions", Icons.Outlined.VisibilityOff),
@@ -97,12 +96,15 @@ private val MORE_ITEMS = listOf(
 )
 
 /**
- * The top-right corner of every tab screen: the Inbox (an envelope, with a dot when something
+ * The top-right corner of every tab screen: the assistant, the Inbox (an envelope, with a dot when something
  * waits) and the three-dot menu holding everything that is not a tab.
  */
 @Composable
 fun TabActions() {
     val access = LocalInboxAccess.current
+    IconButton(onClick = { access.navigate(Routes.CHAT) }) {
+        Icon(Icons.Outlined.AutoAwesome, contentDescription = "Assistant")
+    }
     IconButton(onClick = access.open) {
         val description = if (access.waiting > 0) "Inbox, ${access.waiting} waiting" else "Inbox"
         if (access.waiting > 0) {

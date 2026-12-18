@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.HourglassEmpty
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LooksOne
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
@@ -522,8 +523,17 @@ private fun TransactionRow(
                             else -> Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         }
                     },
+                    trailingIcon = if (row.oneOff && row.splitCount == 0) {
+                        { Icon(Icons.Outlined.LooksOne, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    } else {
+                        null
+                    },
                     modifier = Modifier.semantics {
-                        contentDescription = if (categoryName != null) "Category $categoryName, change" else "Uncategorised, choose a category"
+                        contentDescription = when {
+                            categoryName == null -> "Uncategorised, choose a category"
+                            row.oneOff -> "Category $categoryName, just this one, change"
+                            else -> "Category $categoryName, change"
+                        }
                     },
                 )
                 Spacer(Modifier.width(8.dp))

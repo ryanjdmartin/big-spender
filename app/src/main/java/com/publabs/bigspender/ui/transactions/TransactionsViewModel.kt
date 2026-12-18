@@ -66,9 +66,18 @@ class TransactionsViewModel(
                 }
             },
         container.accounts.observeAll(includeArchived = true),
-    ) { (list, splits), accounts ->
+        container.merchantMappings.observeAll(),
+    ) { (list, splits), accounts, mappings ->
         val names = accounts.associate { it.id to it.name }
-        list.map { TxRow(it, names[it.accountId] ?: "Unknown account", splits[it.id]?.size ?: 0) }
+        val taught = mappings.filter { !it.deleted }.associate { it.normalizedMerchant to it.subcategoryId }
+        list.map {
+            TxRow(
+                tx = it,
+                accountName = names[it.accountId] ?: "Unknown account",
+                splitCount = splits[it.id]?.size ?: 0,
+                oneOff = isOneOff(it, taught[it.normalizedMerchant]),
+            )
+        }
     }
 
     val state: StateFlow<TransactionsState> = combine(

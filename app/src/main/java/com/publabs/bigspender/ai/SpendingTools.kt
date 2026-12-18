@@ -2,6 +2,7 @@ package com.publabs.bigspender.ai
 
 import com.publabs.bigspender.data.model.CategoryKind
 import com.publabs.bigspender.data.model.Direction
+import com.publabs.bigspender.data.model.LinkType
 import com.publabs.bigspender.domain.report.DateRange
 import com.publabs.bigspender.domain.report.EntryKind
 import com.publabs.bigspender.domain.report.GroupBy
@@ -45,6 +46,8 @@ internal data class TransactionHit(
     val excluded: Boolean = false,
     val linked: Boolean = false,
     val provisional: Boolean = false,
+    /** The transaction's real id. It never crosses the API: the model sees a short code (T1). */
+    val id: String = "",
 )
 
 /**
@@ -69,7 +72,7 @@ internal interface SpendingData {
 internal class ToolOutcome(val content: String, val isError: Boolean = false)
 
 /**
- * The local tools of the ask-your-data chat, for one question. The model chooses the tool and its
+ * The local tools of the assistant chat, for one question. The model chooses the tool and its
  * arguments; every figure it gets back is computed here from [SpendingData], formatted as dollars,
  * so the model never adds, subtracts or divides anything itself. Aggregating tools hand back a
  * `result_id`; `show_chart` turns such a result into the [chart] of the answer without the model
@@ -83,7 +86,12 @@ internal class SpendingToolbox(private val data: SpendingData, private val today
 
     private class Chartable(val title: String, val type: ChartType, val series: List<ChartSeries>)
 
+    /** Changes proposed with the `propose_*` tools, for the user to confirm. Nothing here is applied. */
+    val actions = ArrayList<ProposedAction>()
+
     private val results = HashMap<String, Chartable>()
+    private val codeById = HashMap<String, String>()
+    private val rowByCode = HashMap<String, TransactionHit>()
     private var categoriesCache: List<CategoryInfo>? = null
     private var accountsCache: List<AccountInfo>? = null
 
@@ -97,6 +105,10 @@ internal class SpendingToolbox(private val data: SpendingData, private val today
             "search_transactions" -> searchTransactions(input)
             "budget_status" -> budgetStatus(input)
             "show_chart" -> showChart(input)
+            "propose_categorize" -> proposeCategorize(input)
+            "propose_exclusion" -> proposeExclusion(input)
+            "propose_link" -> proposeLink(input)
+            "propose_rule" -> proposeRule(input)
             else -> throw BadInput("Unknown tool '$name'.")
         }
         ToolOutcome(result.toString())
@@ -239,7 +251,12 @@ internal class SpendingToolbox(private val data: SpendingData, private val today
         val limit = (input.long("limit")?.toInt() ?: 20).coerceIn(1, MAX_SEARCH)
         val text = input.str("text")?.trim()?.takeIf(String::isNotEmpty)
         // One extra row tells us whether more exist than are listed.
-        val hits = data.search(text, from, to, limit + 1)
+        val uncategorisedOnly = input.bool("uncategorised_only") == true
+        val hits = if (uncategorisedOnly) {
+            data.search(text, from, to, SCAN_FOR_UNCATEGORISED).filter { it.subcategoryId == null }
+        } else {
+            data.search(text, from, to, limit + 1)
+        }
         val listed = hits.take(limit)
         val names = categories().associate { it.subcategoryId to "${it.categoryName} > ${it.subcategoryName}" }
         val accountNames = accounts().associate { it.id to it.name }
@@ -252,6 +269,7 @@ internal class SpendingToolbox(private val data: SpendingData, private val today
                 listed.forEach { hit ->
                     add(
                         buildJsonObject {
+                            codeFor(hit)?.let { put("id", it) }
                             put("date", hit.date.toString())
                             put("merchant", hit.merchant.ifBlank { hit.description })
                             if (hit.description.isNotBlank() && !hit.description.equals(hit.merchant, ignoreCase = true)) put("bank_text", hit.description)
@@ -330,6 +348,129 @@ internal class SpendingToolbox(private val data: SpendingData, private val today
             else put("note", "Sorted from most over budget to most under. A negative remaining amount means over budget.")
         }
     }
+
+    // ---- proposals --------------------------------------------------------------------------------
+
+    private suspend fun proposeCategorize(input: JsonObject): JsonObject {
+        val rows = chosen(input)
+        val sub = subcategory(input)
+        val teach = input.bool("teach_merchant") == true
+        val where = "${sub.categoryName} > ${sub.subcategoryName}"
+        return propose(
+            ProposedAction(
+                id = nextActionId(),
+                kind = ActionKind.CATEGORIZE,
+                title = "File ${count(rows)} under $where" + if (teach) ", and remember it for ${if (rows.size == 1) "this merchant" else "these merchants"}" else "",
+                details = rows.map(::line),
+                transactionIds = rows.map { it.id },
+                subcategoryId = sub.subcategoryId,
+                teach = teach,
+            ),
+        )
+    }
+
+    private fun proposeExclusion(input: JsonObject): JsonObject {
+        val rows = chosen(input)
+        val exclude = input.bool("exclude") ?: true
+        return propose(
+            ProposedAction(
+                id = nextActionId(),
+                kind = if (exclude) ActionKind.EXCLUDE else ActionKind.INCLUDE,
+                title = if (exclude) "Leave ${count(rows)} out of totals" else "Count ${count(rows)} in totals again",
+                details = rows.map(::line),
+                transactionIds = rows.map { it.id },
+            ),
+        )
+    }
+
+    private fun proposeLink(input: JsonObject): JsonObject {
+        val rows = chosen(input)
+        val type = when (input.str("type")?.lowercase()) {
+            "transfer" -> LinkType.INTERNAL_TRANSFER
+            "card_payment" -> LinkType.CARD_PAYMENT
+            "reimbursement" -> LinkType.REIMBURSEMENT
+            else -> throw BadInput("'type' must be transfer, card_payment or reimbursement.")
+        }
+        if (rows.size < 2 && type != LinkType.CARD_PAYMENT) throw BadInput("A ${input.str("type")} link needs both transactions.")
+        if (rows.size > MAX_LINK_ROWS) throw BadInput("A link joins at most $MAX_LINK_ROWS transactions.")
+        if (rows.any { it.linked }) throw BadInput("One of those transactions is already linked. Its link has to be undone first, under Transfers & payments.")
+        val title = when (type) {
+            LinkType.INTERNAL_TRANSFER -> "Link as a transfer between your accounts (neither side counts)"
+            LinkType.CARD_PAYMENT -> "Link as a credit-card payment (left out of spending)"
+            LinkType.REIMBURSEMENT -> "Link as a reimbursement (the deposit reduces the expense)"
+        }
+        return propose(
+            ProposedAction(
+                id = nextActionId(),
+                kind = ActionKind.LINK,
+                title = title,
+                details = rows.map(::line),
+                transactionIds = rows.map { it.id },
+                linkType = type,
+            ),
+        )
+    }
+
+    private suspend fun proposeRule(input: JsonObject): JsonObject {
+        val text = input.str("text")?.trim().orEmpty()
+        if (text.length < MIN_RULE_TEXT) throw BadInput("'text' must be at least $MIN_RULE_TEXT characters, or the rule would match too much.")
+        val sub = subcategory(input)
+        return propose(
+            ProposedAction(
+                id = nextActionId(),
+                kind = ActionKind.ADD_RULE,
+                title = "Add a rule: descriptions containing \"$text\" go to ${sub.categoryName} > ${sub.subcategoryName}",
+                details = listOf("It applies to uncategorised and future transactions."),
+                subcategoryId = sub.subcategoryId,
+                pattern = text,
+            ),
+        )
+    }
+
+    private fun propose(action: ProposedAction): JsonObject {
+        if (actions.size >= MAX_ACTIONS) throw BadInput("That is enough proposals for one answer. Let the user decide on these first.")
+        actions += action
+        return buildJsonObject {
+            put("status", "proposed, not applied")
+            put("proposal", action.title)
+            put("note", "A card with Confirm and Dismiss is shown under your answer. Nothing has changed, so do not say that it has.")
+        }
+    }
+
+    private fun nextActionId(): String = "a${actions.size + 1}"
+
+    private fun codeFor(hit: TransactionHit): String? {
+        if (hit.id.isBlank()) return null
+        return codeById.getOrPut(hit.id) { "T${codeById.size + 1}" }.also { rowByCode[it] = hit }
+    }
+
+    private fun chosen(input: JsonObject): List<TransactionHit> {
+        val codes = input.strings("transaction_ids").map { it.uppercase() }.distinct()
+        if (codes.isEmpty()) throw BadInput("'transaction_ids' is required: the ids (T1, T2, ...) that search_transactions returned.")
+        if (codes.size > MAX_ACTION_ROWS) throw BadInput("At most $MAX_ACTION_ROWS transactions per proposal.")
+        return codes.map {
+            rowByCode[it] ?: throw BadInput("There is no transaction '$it' in this question's search results. Search again and use the ids it returns.")
+        }
+    }
+
+    private suspend fun subcategory(input: JsonObject): CategoryInfo {
+        val wanted = input.str("subcategory")?.trim()?.takeIf(String::isNotEmpty) ?: throw BadInput("'subcategory' is required.")
+        val name = wanted.substringAfterLast('>').trim()
+        val parent = wanted.substringBeforeLast('>', "").trim()
+        val found = categories().filter {
+            it.subcategoryName.equals(name, true) && (parent.isEmpty() || it.categoryName.equals(parent, true))
+        }
+        return when (found.size) {
+            1 -> found.single()
+            0 -> throw BadInput("No subcategory named '$wanted'. Call list_categories to see the names.")
+            else -> throw BadInput("More than one subcategory is named '$wanted'. Give it as Category > Subcategory.")
+        }
+    }
+
+    private fun count(rows: List<TransactionHit>): String = if (rows.size == 1) "1 transaction" else "${rows.size} transactions"
+
+    private fun line(hit: TransactionHit): String =
+        "${hit.date} · ${hit.merchant.ifBlank { hit.description }} · ${Money.format(hit.amountCents)} ${if (hit.direction == Direction.INCOME) "in" else "out"}"
 
     private fun showChart(input: JsonObject): JsonObject {
         val id = input.str("result_id")?.trim() ?: throw BadInput("'result_id' is required.")
@@ -494,6 +635,11 @@ internal class SpendingToolbox(private val data: SpendingData, private val today
         private const val MAX_TOP = 40
         private const val MAX_SEARCH = 50
         private const val MAX_RANGE_DAYS = 3660L
+        private const val SCAN_FOR_UNCATEGORISED = 2000
+        private const val MAX_ACTIONS = 6
+        private const val MAX_ACTION_ROWS = 50
+        private const val MAX_LINK_ROWS = 4
+        private const val MIN_RULE_TEXT = 3
 
         private fun tool(name: String, description: String, required: List<String>, vararg properties: Pair<String, JsonObject>): JsonObject =
             buildJsonObject {
@@ -524,6 +670,11 @@ internal class SpendingToolbox(private val data: SpendingData, private val today
                     ),
                 ),
             )
+        }
+        private val IDS = buildJsonObject {
+            put("type", "array")
+            put("items", buildJsonObject { put("type", "string") })
+            put("description", "Transaction ids exactly as search_transactions returned them, e.g. [\"T1\", \"T4\"].")
         }
         private val DIRECTION = Schema.enumOf("expense (default) for spending, income for money received.", "expense", "income")
         private val TOP_N = buildJsonObject {
@@ -586,6 +737,10 @@ internal class SpendingToolbox(private val data: SpendingData, private val today
                         put("type", "integer")
                         put("description", "Rows to return (default 20, at most 50).")
                     },
+                    "uncategorised_only" to buildJsonObject {
+                        put("type", "boolean")
+                        put("description", "Only rows with no category yet.")
+                    },
                 ),
             )
             add(
@@ -606,6 +761,54 @@ internal class SpendingToolbox(private val data: SpendingData, private val today
                     "result_id" to Schema.string("The result_id returned by spending_summary, compare_periods or budget_status."),
                     "chart_type" to Schema.enumOf("Defaults to line for a month grouping and bar otherwise.", "bar", "line"),
                     "title" to Schema.string("Short chart title. Optional."),
+                ),
+            )
+            add(
+                tool(
+                    "propose_categorize",
+                    "Proposes filing transactions under a subcategory. The user sees a card and confirms or dismisses it; nothing changes until then. " +
+                        "Call it when the user asks to categorise or recategorise particular transactions. Find them with search_transactions first.",
+                    listOf("transaction_ids", "subcategory"),
+                    "transaction_ids" to IDS,
+                    "subcategory" to Schema.string("Subcategory name, e.g. Grocery or Food > Grocery."),
+                    "teach_merchant" to buildJsonObject {
+                        put("type", "boolean")
+                        put("description", "True to also remember this category for the merchants involved, so their other and future purchases follow. Default false: a one-off.")
+                    },
+                ),
+            )
+            add(
+                tool(
+                    "propose_exclusion",
+                    "Proposes leaving transactions out of all totals (or counting them again). Confirmed by the user before anything changes. " +
+                        "Call it for things that are not real spending or income and are not a transfer, card payment or reimbursement.",
+                    listOf("transaction_ids"),
+                    "transaction_ids" to IDS,
+                    "exclude" to buildJsonObject {
+                        put("type", "boolean")
+                        put("description", "True (default) to leave them out of totals, false to count them again.")
+                    },
+                ),
+            )
+            add(
+                tool(
+                    "propose_link",
+                    "Proposes linking transactions that are two sides of the same money: a transfer between the household's own accounts, a credit-card payment, " +
+                        "or a reimbursement with the expense it repays. Confirmed by the user before anything changes. " +
+                        "A transfer or reimbursement needs both rows; a card payment may be the chequing side alone when the card's side is not imported.",
+                    listOf("transaction_ids", "type"),
+                    "transaction_ids" to IDS,
+                    "type" to Schema.enumOf("What the link is.", "transfer", "card_payment", "reimbursement"),
+                ),
+            )
+            add(
+                tool(
+                    "propose_rule",
+                    "Proposes a rule that files every uncategorised and future transaction whose bank description contains some text under a subcategory. " +
+                        "Confirmed by the user before anything changes. Call it when the user wants a merchant or kind of transaction always filed the same way.",
+                    listOf("text", "subcategory"),
+                    "text" to Schema.string("Text the bank description must contain, case-insensitive. Specific enough not to catch other merchants."),
+                    "subcategory" to Schema.string("Subcategory name, e.g. Grocery or Food > Grocery."),
                 ),
             )
         }

@@ -84,5 +84,8 @@ class ChatRepository(
     suspend fun append(role: ChatRole, content: String): ChatMessage =
         ChatMessage(role = role, content = content, createdAt = now()).also { dao.upsert(it) }
 
+    /** Rewrites a stored message (an assistant answer whose proposed changes were decided). */
+    suspend fun replaceContent(message: ChatMessage, content: String) = dao.upsert(message.copy(content = content))
+
     suspend fun clear() = dao.clear()
 }

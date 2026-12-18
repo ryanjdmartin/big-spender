@@ -19,6 +19,12 @@ class BigSpenderApp : Application() {
             } catch (e: Exception) {
                 Log.e(TAG, "Seeding failed", e)
             }
+            try {
+                val renamed = container.categorization.renameProcessorCodeMerchants()
+                if (renamed > 0) Log.i(TAG, "Renamed $renamed processor-code merchants")
+            } catch (e: Exception) {
+                Log.e(TAG, "Renaming merchants failed", e)
+            }
             container.syncEngine.start()
         }
         // Daily: reveal secret gifts whose date has come, even if the app is never opened.

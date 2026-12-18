@@ -42,6 +42,11 @@ The thing that killed previous attempts was data entry, so every design choice f
 | `sync/` | Firebase auth, household membership, Firestore sync engine, per-field merge, secret-gift private collection, `firestore.rules` |
 | `ui/` | Compose screens, navigation, theme, view models |
 
+Navigation: four bottom tabs (Overview, Transactions, Import, Categories). `TabActions` puts the assistant, the Inbox and a
+three-dot menu (rules, merchants, exclusions, links log, accounts, settings) at the top right of each tab screen. Those open
+over the current tab (`Routes.OVERLAYS`) and a tab tap closes them first. The Inbox holds only things needing a decision;
+links applied automatically are listed under the menu's Transfers & payments.
+
 ## Core concepts
 
 - **Accounts**: CIBC Visa (Ryan), BMO Mastercard (Julie), TD chequing (shared), Scotiabank chequing (shared). User-editable.
@@ -55,6 +60,8 @@ The thing that killed previous attempts was data entry, so every design choice f
   - Sign rule (`CsvRows`, `CsvSigns`): CR/DR suffix, then a debit/credit type column, then which column of a pair, then the sign (negative is money out); `CsvMapping.flipped` inverts the result for a whole file. When header names do not settle it: a running-balance column decides exactly, else the account type and a majority check (a file that would be mostly income is flipped with a warning). The review screen states the rule per file and offers "Flip in/out for all rows".
   - One file is one document of the batch. CSV rows are duplicates of other CSV rows only on the same date (`DedupeItem.exactDates`), so a daily purchase is not swallowed by yesterday's; against screenshot / alert / manual rows the usual date window applies. Identical rows inside one file are kept.
   - `csv.json` beside the saved files holds each file's name, mapping, account and signature. On commit (`CsvImporter.commitRemembering`) the mapping is remembered per account and signature (header names, or delimiter + column shape when there is no header) in `HouseholdSettings.extras` under `csvMappings`, so it syncs to the other phone.
+- **Teaching vs one-off**: a hand-made category teaches the merchant by default. "Just this one" (`setManualCategory(teach = false)`) files only that row, and takes back a lesson for the same merchant and category. A row whose manual category differs from the merchant index is shown as a one-off (`isOneOff`).
+- **Processor codes**: "PAYPAL * TFSAR8UJ" keeps the code ("PayPal TFSAR8UJ"), since it is PayPal's name for one merchant; "PAYPAL *SHOPNAME" becomes the shop.
 - **Exclusions**: a transaction can be excluded from totals (shared, for decluttering) by hand or by an exclusion rule (pattern on description, e.g. monthly account fees). Re-including a rule-excluded row by hand sets `exclusionOverridden`, which every rule run respects (`ExclusionService.setManuallyExcluded` / `followRules`).
 - **Secret gifts**: a transaction marked secret is invisible on the partner's phone and absent from their totals until the owner reveals it or a reveal date passes. Enforced by storing it in a per-user private Firestore collection, not just by UI filtering. A daily WorkManager job (`sync/SecretRevealWorker`) processes reveal dates when the app is not opened.
 - **Reconciliation**: detectors propose links (internal transfer between own accounts, credit-card payment from chequing to card, reimbursement such as a Manulife deposit against an earlier health expense). High-confidence links are applied automatically and logged; lower-confidence ones become suggestions the user confirms or rejects. Every applied link can be undone from the log. Linked transfer/payment legs are left out of spending and income totals; a reimbursement nets against the expense it repays.
@@ -83,6 +90,10 @@ The thing that killed previous attempts was data entry, so every design choice f
   The CSV layout question also uses the fast model, at low effort.
 - The model reads and judges; code does the arithmetic. Amounts cross the API as printed text and are parsed to cents in
   code; ids cross as short codes (S1, M1, R1). Chat figures come only from `SpendingToolbox` results.
+- The assistant chat never writes. Its `propose_*` tools (categorise, exclude, link, add rule) only record a
+  `ProposedAction`, built by code from rows a search returned in the same question (ids cross as T1, T2). The chat screen
+  shows each as a card; `ui/chat/AssistantActions` applies it through the normal services only when the user confirms,
+  and the decision is stored on the message and retold to the model in later questions.
 - Chat totals are `domain/report` totals: `SpendingToolbox` reads `ReportData` from `container.reports` and only relabels groups.
 - Keep prompt prefixes stable (instructions, category list, tool list) and put dates and per-request data after the cache
   marker. Tests use `FakeClaudeApi` (an OkHttp interceptor with Messages API fixtures); no real key in tests.
