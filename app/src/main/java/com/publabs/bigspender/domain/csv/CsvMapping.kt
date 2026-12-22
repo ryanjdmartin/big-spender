@@ -28,6 +28,9 @@ data class CsvMapping(
     val cardColumn: Int? = null,
     /** A column saying "Pending" / "Posted"; pending rows are staged as provisional. */
     val statusColumn: Int? = null,
+    /** Columns naming a category and its subcategory (a household spreadsheet, or this app's own export); both or neither. */
+    val categoryColumn: Int? = null,
+    val subcategoryColumn: Int? = null,
     val flipped: Boolean = false,
 ) {
     val isPair: Boolean get() = outColumn != null && inColumn != null
@@ -69,7 +72,11 @@ class CsvRow(
     val balanceCents: Long?,
     /** True when the direction came from the amount's sign alone (the part a flip is usually about). */
     val fromSign: Boolean,
+    /** Category and subcategory as written on the row, when the file has both columns and both are filled. */
+    val category: CsvCategoryName? = null,
 )
+
+data class CsvCategoryName(val category: String, val subcategory: String)
 
 class CsvParseResult(
     val rows: List<CsvRow>,
@@ -163,7 +170,14 @@ object CsvRows {
             cardLast4 = mapping.cardColumn?.let { LAST4.find(record.cell(it))?.groupValues?.get(1) },
             balanceCents = mapping.balanceColumn?.let { CsvMoney.parse(record.cell(it))?.cents },
             fromSign = fromSign,
+            category = categoryName(record, mapping),
         )
+    }
+
+    private fun categoryName(record: CsvRecord, mapping: CsvMapping): CsvCategoryName? {
+        val category = record.cell(mapping.categoryColumn)
+        val subcategory = record.cell(mapping.subcategoryColumn)
+        return if (category.isEmpty() || subcategory.isEmpty()) null else CsvCategoryName(category, subcategory)
     }
 
     private fun Direction.opposite() = if (this == Direction.EXPENSE) Direction.INCOME else Direction.EXPENSE

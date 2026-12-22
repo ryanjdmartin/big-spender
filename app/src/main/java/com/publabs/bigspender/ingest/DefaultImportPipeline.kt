@@ -118,6 +118,8 @@ class DefaultImportPipeline(
                     merchant = merchant.display,
                     normalizedMerchant = merchant.key,
                     provisional = c.provisional,
+                    suggestedSubcategoryId = c.subcategoryId,
+                    suggestionSource = if (c.subcategoryId == null) CategorySource.NONE else CategorySource.FILE,
                 )
             }
         }
@@ -539,7 +541,10 @@ class DefaultImportPipeline(
                 } else {
                     null
                 }
-            CategorySource.MANUAL -> AppliedCategory(subcategoryId, CategorySource.MANUAL, null)
+            // Somebody chose it, row by row, before the import: kept like a choice made here. It is
+            // not taught ([noteCategory] sees the staged source), because one file can hold years
+            // of one-off choices for the same shop.
+            CategorySource.MANUAL, CategorySource.FILE -> AppliedCategory(subcategoryId, CategorySource.MANUAL, null)
             else -> AppliedCategory(subcategoryId, row.suggestionSource, row.suggestionConfidence)
         }
     }
@@ -551,6 +556,7 @@ class DefaultImportPipeline(
         indexHits: MutableMap<String, Int>,
     ) {
         if (row.normalizedMerchant.isBlank()) return
+        if (row.suggestionSource == CategorySource.FILE) return
         when (category.source) {
             CategorySource.MANUAL -> taught += row.normalizedMerchant
             CategorySource.INDEX -> indexHits.merge(row.normalizedMerchant, 1, Int::plus)

@@ -262,6 +262,15 @@ class TransactionRepository(
         super.delete(id)
     }
 
+    /**
+     * Deletes every transaction of [accountId] dated [from]..[to] inclusive, on both phones (they
+     * are tombstoned like any delete). Returns how many went. A link to a row in another account
+     * stays, so the other half of a card payment is still left out of spending.
+     */
+    suspend fun deleteRange(accountId: String, from: LocalDate, to: LocalDate): Int = tx.run {
+        query(TransactionFilter(accountId = accountId, from = from, to = to, limit = Int.MAX_VALUE)).count { delete(it.id) }
+    }
+
     private fun likePattern(text: String?): String? {
         val trimmed = text?.trim().orEmpty()
         if (trimmed.isEmpty()) return null

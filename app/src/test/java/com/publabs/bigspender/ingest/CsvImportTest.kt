@@ -475,4 +475,56 @@ class CsvImportTest {
         assertTrue("re-staging took $secondMs ms", secondMs < 20_000)
         assertTrue("review rows took $reviewMs ms", reviewMs < 5_000)
     }
+
+    private val categorised = """
+        Date,Description,Money out,Money in,Category,Subcategory
+        2023-01-05,Example Grocer,45.10,,Food,Grocery
+        2023-01-06,Example Grocer,12.00,, food ,TREATS
+        2023-01-09,Benefits remittance,,30.00,Health,Dental
+        2023-01-10,Acme payroll,,1500.00,Julie Income,Work
+        2023-01-12,Lamp shop,20.00,,Lighting,Lamps
+        2023-01-13,Mystery,5.00,,,
+    """
+
+    @Test
+    fun `categories named in a file are kept, and do not teach the merchant`() = runBlocking<Unit> {
+        // The household has taught this shop something else; the file's own word still wins.
+        t.app.merchantMappings.learn(
+            com.publabs.bigspender.domain.categorize.MerchantNormalizer.normalize("Example Grocer").key,
+            t.restaurant, com.publabs.bigspender.data.model.MappingSource.MANUAL,
+        )
+        val outcome = importer.importDocuments(listOf(file("old sheet.csv", categorised)))
+        assertTrue(outcome.warnings.any { it.contains("1 row name a category you do not have (Lighting > Lamps)") })
+
+        // Choosing the account re-runs suggestions; the file's categories survive that.
+        pipeline.setBatchAccount(outcome.batchId, t.td)
+        commit(outcome.batchId)
+        val rows = t.all().sortedBy { it.date }
+        assertEquals(listOf(t.grocery, t.treats, t.dental, t.salary, null, null), rows.map { it.subcategoryId })
+        assertEquals(listOf(EXPENSE, EXPENSE, INCOME, INCOME, EXPENSE, EXPENSE), rows.map { it.direction })
+        assertEquals(List(4) { com.publabs.bigspender.data.model.CategorySource.MANUAL }, rows.take(4).map { it.categorySource })
+        val key = rows[0].normalizedMerchant
+        assertEquals(t.restaurant, t.app.merchantMappings.lookup(key)!!.subcategoryId)
+        assertNull(t.app.merchantMappings.lookup(rows[3].normalizedMerchant))
+    }
+
+    @Test
+    fun `a bank's own category column without a subcategory is ignored`() = runBlocking<Unit> {
+        val outcome = importer.importDocuments(
+            listOf(file("card.csv", "Date,Description,Debit,Credit,Category\n2023-01-05,Some Shop,45.10,,Dining\n2023-01-06,Pay,,10.00,Other")),
+        )
+        assertTrue(outcome.warnings.none { it.contains("category") })
+        assertTrue(t.app.imports.getStaged(outcome.batchId).all { it.suggestedSubcategoryId == null })
+    }
+
+    @Test
+    fun `deleting a date range takes only that account and those days`() = runBlocking<Unit> {
+        t.put("BEFORE", 100, "2022-12-31")
+        t.put("FIRST", 100, "2023-01-01")
+        t.put("LAST", 100, "2025-12-31")
+        t.put("AFTER", 100, "2026-01-01")
+        t.put("OTHER ACCOUNT", 100, "2024-06-01", account = t.td)
+        assertEquals(2, t.app.transactions.deleteRange(t.visa, LocalDate.of(2023, 1, 1), LocalDate.of(2025, 12, 31)))
+        assertEquals(setOf("BEFORE", "AFTER", "OTHER ACCOUNT"), t.all().map { it.rawDescription }.toSet())
+    }
 }

@@ -290,7 +290,7 @@ private fun CategorySection(tx: Transaction, state: DetailState, onPick: () -> U
             }
             if (tx.direction == Direction.EXPENSE) ReceiptButton(onReceipt)
             val how = when (tx.categorySource) {
-                CategorySource.MANUAL -> "Chosen by hand"
+                CategorySource.MANUAL, CategorySource.FILE -> "Chosen by hand"
                 CategorySource.INDEX -> "From a merchant you categorised before"
                 CategorySource.RULE -> "From a category rule"
                 CategorySource.AI -> "Suggested by Claude" + (tx.categoryConfidence?.let { " (${(it * 100).roundToInt()}% sure)" } ?: "")

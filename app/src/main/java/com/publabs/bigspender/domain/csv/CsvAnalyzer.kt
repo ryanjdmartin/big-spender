@@ -43,10 +43,12 @@ class CsvAnalysis(
  * otherwise profiles the columns (dates, amounts, text, card numbers).
  */
 object CsvAnalyzer {
-    private enum class Role { DATE, POSTED, DESCRIPTION, AMOUNT, OUT, IN, BALANCE, CARD, TYPE, STATUS }
+    private enum class Role { DATE, POSTED, DESCRIPTION, AMOUNT, OUT, IN, BALANCE, CARD, TYPE, STATUS, CATEGORY, SUBCATEGORY }
 
     /** Header wording -> role, first match wins. Matched against lower-case names with punctuation as spaces. */
     private val HEADER_ROLES: List<Pair<Regex, Role>> = listOf(
+        Regex("^sub ?category$") to Role.SUBCATEGORY,
+        Regex("^category$") to Role.CATEGORY,
         Regex("\\b(balance|solde)\\b") to Role.BALANCE,
         Regex("\\bstatus\\b") to Role.STATUS,
         Regex("\\btype\\b|\\bdr cr\\b") to Role.TYPE,
@@ -191,6 +193,9 @@ object CsvAnalyzer {
             .firstOrNull { columns[it].kind == CsvColumnKind.TYPE }
         val card = named(Role.CARD).firstOrNull() ?: columns.firstOrNull { it.kind == CsvColumnKind.CARD }?.index
         val status = named(Role.STATUS).firstOrNull()
+        // A bank's own "category" column is its wording, not the household's: only the pair is used.
+        val subcategory = named(Role.SUBCATEGORY).firstOrNull()
+        val category = named(Role.CATEGORY).firstOrNull()?.takeIf { subcategory != null }
         val used = setOfNotNull(date, posted, out, into, amount, balance, type, card, status)
         val namedDescriptions = named(Role.DESCRIPTION).filter { it !in used && !columns[it].empty }
         val descriptions = namedDescriptions.ifEmpty {
@@ -212,6 +217,8 @@ object CsvAnalyzer {
                 balanceColumn = balance,
                 cardColumn = card,
                 statusColumn = status,
+                categoryColumn = category,
+                subcategoryColumn = subcategory?.takeIf { category != null },
             )
         } else {
             null
@@ -317,7 +324,7 @@ object CsvAnalyzer {
                 Role.AMOUNT, Role.OUT, Role.IN, Role.BALANCE -> column.kind == CsvColumnKind.NUMBER
                 Role.TYPE -> column.kind == CsvColumnKind.TYPE
                 Role.CARD -> column.kind != CsvColumnKind.DATE && column.kind != CsvColumnKind.TEXT || column.distinct.size <= 2
-                Role.STATUS, Role.DESCRIPTION -> true
+                Role.STATUS, Role.DESCRIPTION, Role.CATEGORY, Role.SUBCATEGORY -> true
             }
             if (fits) roles[index] = role
         }

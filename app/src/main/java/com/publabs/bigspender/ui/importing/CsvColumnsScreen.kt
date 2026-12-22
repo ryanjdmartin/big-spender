@@ -96,6 +96,8 @@ data class ColumnChoices(
             balanceColumn = kept(base?.balanceColumn),
             cardColumn = kept(base?.cardColumn),
             statusColumn = kept(base?.statusColumn),
+            categoryColumn = kept(base?.categoryColumn),
+            subcategoryColumn = kept(base?.subcategoryColumn),
             flipped = !pair && swapped,
         )
     }
