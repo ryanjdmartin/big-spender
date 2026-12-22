@@ -107,6 +107,7 @@ class AppContainer(
         accounts, transactions, imports, exclusionRules, merchantMappings, categorization, transactionRunner,
         currentUid = { auth.currentUser.value?.uid },
         afterCommit = { from, to -> reconciliationService.runForRange(from, to) },
+        removeLinked = { ids, remove -> reconciliationService.removeTransactions(ids, remove) },
     )
 
     private val importPayloads = com.publabs.bigspender.ingest.ImportPayloads(appContext)

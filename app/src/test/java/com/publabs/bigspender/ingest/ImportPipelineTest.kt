@@ -603,4 +603,70 @@ class ImportPipelineTest {
         assertTrue(outcome.error!!.contains("text/plain"))
         assertTrue(t.all().isEmpty())
     }
+
+    // ---- undo ----------------------------------------------------------------------------------
+
+    @Test
+    fun `undoing an import removes what it added, with splits and links, and nothing else`() = runBlocking<Unit> {
+        val older = t.put("CORNER BAKERY", 900, "2026-03-01")
+        val card = t.put("PAYMENT THANK YOU", 50_000, "2026-03-05", direction = Direction.INCOME)
+        val batchId = pipeline.stage(
+            listOf(
+                t.candidate("FARM BOY #36 GUELPH ON", 4_567, "2026-03-02"),
+                t.candidate("CARD PAYMENT", 50_000, "2026-03-05", account = t.td),
+            ),
+            SourceType.CSV, "CSV",
+        )
+        val ids = pipeline.commit(batchId).insertedIds
+        val farm = t.all().single { it.normalizedMerchant == "farm boy" }
+        val payment = t.all().single { it.accountId == t.td }
+        t.app.transactions.setSplits(farm.id, listOf(SplitPart(t.grocery, 4_000), SplitPart(t.treats, 567)))
+        if (t.app.transactions.get(card.id)!!.linkGroupId == null) {
+            t.app.reconciliationService.linkManually(LinkType.CARD_PAYMENT, listOf(payment.id, card.id))
+        }
+
+        assertEquals(UndoImportResult(removed = 2, kept = 0), pipeline.previewUndo(batchId))
+        assertEquals(UndoImportResult(removed = 2, kept = 0), pipeline.undo(batchId))
+
+        assertEquals(setOf(older.id, card.id), t.all().map { it.id }.toSet())
+        assertTrue(t.app.transactions.getSplits(farm.id).isEmpty())
+        assertTrue(t.app.reconciliation.getAll().none { link -> link.transactionIdList.any { it in ids } })
+        assertEquals(BatchStatus.UNDONE, t.app.imports.getBatch(batchId)!!.status)
+        assertTrue(t.app.imports.getStaged(batchId).isEmpty())
+        // The deletions reach the other phone as tombstones.
+        assertTrue(t.app.transactions.getDirty().filter { it.id in ids }.let { rows -> rows.size == 2 && rows.all { it.deleted } })
+        // An import is undone once, and one that was never added cannot be.
+        assertThrows(IllegalStateException::class.java) { runBlocking { pipeline.undo(batchId) } }
+    }
+
+    @Test
+    fun `undoing keeps the bank alert a statement confirmed, ready to be confirmed again`() = runBlocking<Unit> {
+        val captured = pipeline.addDirect(t.candidate("FARM BOY", 4_567, "2026-03-02", provisional = true), SourceType.NOTIFICATION)
+        val rows = listOf(t.candidate("FARM BOY #36 GUELPH ON", 4_567, "2026-03-03"), t.candidate("CORNER BAKERY", 900, "2026-03-03"))
+        val first = pipeline.stage(rows, SourceType.PDF, "st")
+        assertEquals(listOf(captured.id), pipeline.commit(first).mergedProvisionalIds)
+
+        assertEquals(UndoImportResult(removed = 1, kept = 1), pipeline.undo(first))
+        val left = t.all().single()
+        assertEquals(captured.id, left.id)
+        assertTrue(left.provisional)
+        assertNull(left.importBatchId)
+
+        val again = pipeline.commit(pipeline.stage(rows, SourceType.PDF, "st"))
+        assertEquals(listOf(captured.id), again.mergedProvisionalIds)
+        assertEquals(1, again.insertedIds.size)
+    }
+
+    @Test
+    fun `undoing re-checks an import waiting for review`() = runBlocking<Unit> {
+        val first = pipeline.stage(listOf(t.candidate("FARM BOY #36 GUELPH ON", 4_567, "2026-03-02")), SourceType.SCREENSHOT, "a")
+        pipeline.commit(first)
+        val waiting = pipeline.stage(listOf(t.candidate("FARM BOY #36 GUELPH ON", 4_567, "2026-03-02")), SourceType.CSV, "b")
+        assertEquals(listOf(StagedMatchKind.DUPLICATE), kinds(waiting))
+        assertThrows(IllegalStateException::class.java) { runBlocking { pipeline.undo(waiting) } }
+
+        pipeline.undo(first)
+        assertEquals(listOf(StagedMatchKind.NEW), kinds(waiting))
+        assertTrue(t.app.imports.getStaged(waiting).single().include)
+    }
 }

@@ -141,7 +141,7 @@ fun ReviewScreen(
                 result != null -> CommitResultView(result, onViewTransactions, onBack)
                 batch == null -> Notice("This import no longer exists.", onBack)
                 batch.status != BatchStatus.STAGED ->
-                    Notice("This import was already ${if (batch.status == BatchStatus.COMMITTED) "added" else "discarded"}.", onBack)
+                    Notice("This import was already ${batch.status.outcomeLabel.lowercase()}.", onBack)
                 batch.error != null ->
                     Notice("This import could not be read: ${batch.error}\n\nRetry or discard it from the Import tab.", onBack)
                 state.rows.isEmpty() -> Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {

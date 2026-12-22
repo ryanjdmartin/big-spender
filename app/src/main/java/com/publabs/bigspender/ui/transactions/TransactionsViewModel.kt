@@ -39,7 +39,9 @@ data class TransactionsState(
     val lookup: CategoryLookup = CategoryLookup.EMPTY,
     val selection: Set<String> = emptySet(),
     val busy: Boolean = false,
-)
+) {
+    val shownIds: Set<String> get() = groups.orEmpty().flatMapTo(HashSet()) { group -> group.rows.map { it.tx.id } }
+}
 
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class TransactionsViewModel(
@@ -110,6 +112,14 @@ class TransactionsViewModel(
     fun setFilter(transform: (TxFilterState) -> TxFilterState) = filter.update(transform)
 
     fun toggleSelected(id: String) = selection.update { if (id in it) it - id else it + id }
+
+    /** Selects every row the current filters list. */
+    fun selectAllShown() {
+        val shown = state.value
+        selection.value = shown.shownIds
+        if (shown.truncated) say("Selected the ${shown.count} shown. Older ones are not in the list.")
+    }
+
     fun clearSelection() {
         selection.value = emptySet()
     }

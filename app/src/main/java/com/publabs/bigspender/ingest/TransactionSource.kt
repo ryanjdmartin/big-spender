@@ -68,6 +68,14 @@ data class CommitResult(
     val skipped: Int,
 )
 
+/** What undoing an import does (as a preview) or did. */
+data class UndoImportResult(
+    /** Transactions the import created. */
+    val removed: Int,
+    /** Transactions that existed before it (typically bank alerts it confirmed): kept, awaiting a statement again. */
+    val kept: Int,
+)
+
 /**
  * The staging pipeline every source feeds. Nothing reaches the transactions table without a
  * reviewed batch (notification captures may be auto-committed as provisional rows by the caller).

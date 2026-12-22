@@ -58,6 +58,7 @@ import com.publabs.bigspender.AppContainer
 import com.publabs.bigspender.data.entity.ImportBatch
 import com.publabs.bigspender.data.model.BatchStatus
 import com.publabs.bigspender.data.model.SourceType
+import com.publabs.bigspender.ingest.UndoImportResult
 import com.publabs.bigspender.ui.containerViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -78,23 +79,37 @@ data class ImportHomeState(
     val alertsCaptured: Int = 0,
     val alertsUnparsed: Int = 0,
     val message: String? = null,
+    /** The added import the user is asked to confirm undoing, with what that would do. */
+    val undoing: UndoRequest? = null,
 ) {
     /** Ids of failed batches a retry is currently re-reading. */
     val retrying: Set<String>
         get() = jobs.filter { it.state == ImportJobState.Running }.mapNotNullTo(HashSet()) { it.retryOfBatchId }
 }
 
+data class UndoRequest(val batch: ImportBatch, val effect: UndoImportResult)
+
+/** How an import that is past review ended, for the list of recent ones. */
+internal val BatchStatus.outcomeLabel: String
+    get() = when (this) {
+        BatchStatus.STAGED -> "Waiting"
+        BatchStatus.COMMITTED -> "Added"
+        BatchStatus.DISCARDED -> "Discarded"
+        BatchStatus.UNDONE -> "Undone"
+    }
+
 class ImportHomeViewModel(private val container: AppContainer) : ViewModel() {
     private val coordinator = ImportCoordinator.of(container)
     private val message = MutableStateFlow<String?>(null)
+    private val undoing = MutableStateFlow<UndoRequest?>(null)
 
     val state: StateFlow<ImportHomeState> = combine(
         coordinator.jobs,
         container.imports.observeBatches(),
         container.settings.observe(),
         container.notifications.observeRecent(),
-        message,
-    ) { jobs, batches, settings, alerts, msg ->
+        combine(message, undoing, ::Pair),
+    ) { jobs, batches, settings, alerts, (msg, undo) ->
         ImportHomeState(
             loading = false,
             jobs = jobs,
@@ -104,6 +119,7 @@ class ImportHomeViewModel(private val container: AppContainer) : ViewModel() {
             alertsCaptured = alerts.size,
             alertsUnparsed = alerts.count { !it.parsedOk },
             message = msg,
+            undoing = undo,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ImportHomeState())
 
@@ -133,6 +149,29 @@ class ImportHomeViewModel(private val container: AppContainer) : ViewModel() {
                 message.value = "Import discarded."
             } catch (e: Exception) {
                 message.value = e.message ?: "Could not discard the import."
+            }
+        }
+    }
+
+    /** Works out what undoing [batch] would do and asks the user (see [ImportHomeState.undoing]). */
+    fun askUndo(batch: ImportBatch) {
+        viewModelScope.launch {
+            undoing.value = UndoRequest(batch, container.importPipeline.previewUndo(batch.id))
+        }
+    }
+
+    fun cancelUndo() {
+        undoing.value = null
+    }
+
+    fun undo(batchId: String) {
+        undoing.value = null
+        container.appScope.launch {
+            try {
+                val result = container.importPipeline.undo(batchId)
+                message.value = "Import undone: ${plural(result.removed, "transaction")} removed."
+            } catch (e: Exception) {
+                message.value = e.message ?: "Could not undo the import."
             }
         }
     }
@@ -294,13 +333,36 @@ fun ImportHomeScreen(
                     ListItem(
                         headlineContent = { Text(batch.sourceLabel.ifBlank { "Import" }) },
                         supportingContent = {
-                            val status = if (batch.status == BatchStatus.COMMITTED) "Added" else "Discarded"
-                            Text("$status · ${DateText.dateTime(batch.createdAt)}")
+                            Text("${batch.status.outcomeLabel} · ${DateText.dateTime(batch.createdAt)}")
                         },
+                        trailingContent = if (batch.status == BatchStatus.COMMITTED) {
+                            { TextButton(onClick = { vm.askUndo(batch) }) { Text("Undo") } }
+                        } else null,
                     )
                 }
             }
         }
+    }
+
+    state.undoing?.let { (batch, effect) ->
+        AlertDialog(
+            onDismissRequest = vm::cancelUndo,
+            title = { Text("Undo this import?") },
+            text = {
+                Text(
+                    listOfNotNull(
+                        "\"${batch.sourceLabel.ifBlank { "Import" }}\": ${plural(effect.removed, "transaction")} it added will be removed " +
+                            "(on both phones), along with any changes you made to them since.",
+                        if (effect.kept > 0) {
+                            "${plural(effect.kept, "transaction")} already in the app before this import will stay, awaiting a statement again."
+                        } else null,
+                        "Categories you taught for merchants are kept.",
+                    ).joinToString("\n\n"),
+                )
+            },
+            confirmButton = { TextButton(onClick = { vm.undo(batch.id) }) { Text("Undo import") } },
+            dismissButton = { TextButton(onClick = vm::cancelUndo) { Text("Cancel") } },
+        )
     }
 
     discarding?.let { batch ->

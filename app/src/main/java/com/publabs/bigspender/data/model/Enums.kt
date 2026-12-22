@@ -38,6 +38,7 @@ enum class LinkStatus {
 
 enum class DetectedBy { RULE, AI }
 
-enum class BatchStatus { STAGED, COMMITTED, DISCARDED }
+/** UNDONE: was committed, then its rows were taken out again. */
+enum class BatchStatus { STAGED, COMMITTED, DISCARDED, UNDONE }
 
 enum class ChatRole { USER, ASSISTANT }

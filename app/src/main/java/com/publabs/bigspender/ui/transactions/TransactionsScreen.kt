@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -135,11 +136,14 @@ fun TransactionsScreen(
         topBar = {
             if (selecting) {
                 TopAppBar(
-                    title = { Text("${state.selection.size} selected") },
+                    title = { Text("${state.selection.size} selected", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     navigationIcon = {
                         IconButton(onClick = viewModel::clearSelection) { Icon(Icons.Outlined.Close, contentDescription = "Clear selection") }
                     },
                     actions = {
+                        IconButton(onClick = viewModel::selectAllShown, enabled = state.selection.size < state.count) {
+                            Icon(Icons.Outlined.SelectAll, contentDescription = "Select all shown")
+                        }
                         IconButton(onClick = {
                             val chosen = state.groups.orEmpty().flatMap { it.rows }.filter { it.tx.id in state.selection }
                             val income = chosen.isNotEmpty() && chosen.all { it.tx.direction == Direction.INCOME }

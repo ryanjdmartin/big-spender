@@ -270,6 +270,20 @@ class ReconciliationService(
     /** Undoes an applied link from the log; the same pairing is never applied automatically again. */
     suspend fun undo(linkId: String): ReconciliationLink? = links.unlink(linkId, currentUid())
 
+    /**
+     * Deletes every link that involves one of [transactionIds], detaching its other members, then runs
+     * [remove], which is expected to delete those transactions. Detection is held off throughout, so
+     * it cannot link a row that is on its way out. The links are deleted, not just marked undone, so
+     * the members that stay can be linked again.
+     */
+    suspend fun removeTransactions(transactionIds: Set<String>, remove: suspend () -> Unit) = mutex.withLock {
+        links.getAll().filter { link -> link.transactionIdList.any { it in transactionIds } }.forEach { link ->
+            if (link.status.isActive) links.setStatus(link.id, LinkStatus.UNDONE)
+            links.delete(link.id)
+        }
+        remove()
+    }
+
     /** The member transactions of a link, for drawing a suggestion or a log entry. */
     suspend fun membersOf(link: ReconciliationLink): List<Transaction> = transactions.getByIds(link.transactionIdList)
 

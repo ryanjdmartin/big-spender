@@ -54,6 +54,8 @@ data class StagedReviewRow(
  *
  * [afterCommit] is called with the date range of the rows a commit or direct add wrote (the
  * container wires reconciliation detection to it); its failures never fail the commit.
+ * [removeLinked] clears the reconciliation links of transactions an undo is about to delete, then
+ * calls the given block to delete them.
  */
 class DefaultImportPipeline(
     private val accounts: AccountRepository,
@@ -65,6 +67,7 @@ class DefaultImportPipeline(
     private val tx: TransactionRunner,
     private val currentUid: () -> String? = { null },
     private val afterCommit: suspend (from: LocalDate, to: LocalDate) -> Unit = { _, _ -> },
+    private val removeLinked: suspend (ids: Set<String>, remove: suspend () -> Unit) -> Unit = { _, remove -> remove() },
 ) : ImportPipeline {
 
     // ---- staging -------------------------------------------------------------------------------
@@ -224,10 +227,13 @@ class DefaultImportPipeline(
      * Re-runs merchant normalisation, category suggestions and duplicate detection for a staged
      * batch after an edit. The edit helpers below call it; category picks made in review survive.
      */
-    suspend fun refresh(batchId: String) {
+    suspend fun refresh(batchId: String) = refresh(batchId, previousKinds = null)
+
+    /** [previousKinds]: what the rows were before stored transactions they matched were deleted. */
+    private suspend fun refresh(batchId: String, previousKinds: Map<String, StagedMatchKind>?) {
         val stored = imports.getStaged(batchId)
         if (stored.isEmpty()) return
-        val before = kindsOf(stored)
+        val before = previousKinds ?: kindsOf(stored)
         val rows = stored.map { row ->
             val merchant = MerchantNormalizer.normalize(row.rawDescription)
             row.copy(merchant = merchant.display, normalizedMerchant = merchant.key)
@@ -450,11 +456,7 @@ class DefaultImportPipeline(
         deletePayload(batch)
         // Other imports still waiting for review were checked for duplicates before these rows
         // existed; check them again so an overlapping screenshot and CSV cannot both be added.
-        if (inserted.isNotEmpty() || merged.isNotEmpty()) {
-            imports.observeBatches(BatchStatus.STAGED).first()
-                .filter { it.id != batchId }
-                .forEach { other -> runCatching { refresh(other.id) } }
-        }
+        if (inserted.isNotEmpty() || merged.isNotEmpty()) refreshWaiting(except = batchId)
         // A category picked in review also applies to that merchant's older uncategorised rows.
         taught.forEach { categorization.applyMappingToUncategorized(it) }
         val written = inserted + merged
@@ -465,6 +467,63 @@ class DefaultImportPipeline(
             mergedProvisionalIds = merged.map { it.id },
             skipped = rows.size - inserted.size - merged.size,
         )
+    }
+
+    private suspend fun waitingIds(except: String): List<String> =
+        imports.observeBatches(BatchStatus.STAGED).first().map { it.id }.filter { it != except }
+
+    private suspend fun refreshWaiting(except: String) =
+        waitingIds(except).forEach { other -> runCatching { refresh(other) } }
+
+    // ---- undo ----------------------------------------------------------------------------------
+
+    private class UndoPlan(val remove: List<Transaction>, val keep: List<Transaction>)
+
+    /**
+     * A row the import merged into existed before it. The staged rows, kept after a commit, tell
+     * which those are: a merged row still has the id its staged row was matched to.
+     */
+    private suspend fun undoPlan(batchId: String): UndoPlan {
+        val mergedIds = imports.getStaged(batchId).filter { it.include }.mapNotNullTo(HashSet()) { it.duplicateOfTransactionId }
+        val (keep, remove) = transactions.getByBatch(batchId).partition { it.id in mergedIds }
+        return UndoPlan(remove, keep)
+    }
+
+    /** What [undo] would do now. */
+    suspend fun previewUndo(batchId: String): UndoImportResult =
+        undoPlan(batchId).let { UndoImportResult(removed = it.remove.size, kept = it.keep.size) }
+
+    /**
+     * Takes a committed import back out: the transactions it created are deleted (with their splits
+     * and links, whatever was edited on them since), and the batch is marked UNDONE. A provisional
+     * row it had confirmed stays, provisional again, with the statement's date and amount (what the
+     * alert said is not stored), so that importing the statement again merges with it again.
+     * Categories taught to merchants during review are kept.
+     *
+     * @throws IllegalStateException when the batch is not a committed one.
+     */
+    suspend fun undo(batchId: String): UndoImportResult {
+        val batch = checkNotNull(imports.getBatch(batchId)) { "No import batch $batchId" }
+        check(batch.status == BatchStatus.COMMITTED) { "Only an import that was added can be undone" }
+        val plan = undoPlan(batchId)
+        // Taken before the rows go, so that a waiting row unticked as their duplicate is ticked again.
+        val waiting = waitingIds(except = batchId).associateWith { kindsOf(imports.getStaged(it)) }
+        removeLinked(plan.remove.mapTo(HashSet()) { it.id }) {
+            tx.run {
+                plan.remove.forEach { transactions.delete(it.id) }
+                plan.keep.forEach { row -> transactions.update(row.id) { it.copy(provisional = true, importBatchId = null) } }
+                imports.getStaged(batchId).forEach { imports.deleteStaged(it.id) }
+                imports.upsertBatch(batch.copy(status = BatchStatus.UNDONE))
+            }
+        }
+        val touched = plan.remove + plan.keep
+        if (touched.isNotEmpty()) {
+            // Rows of waiting imports that were duplicates of these no longer are, and the other side
+            // of a removed transfer or card payment may match something else.
+            waiting.forEach { (other, before) -> runCatching { refresh(other, before) } }
+            notifyCommitted(touched.minOf { it.date }, touched.maxOf { it.date })
+        }
+        return UndoImportResult(removed = plan.remove.size, kept = plan.keep.size)
     }
 
     private class AppliedCategory(val subcategoryId: String, val source: CategorySource, val confidence: Float?)
