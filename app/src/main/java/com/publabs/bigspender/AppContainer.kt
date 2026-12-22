@@ -116,7 +116,7 @@ class AppContainer(
 
     /** Bank CSV exports, read in code; Claude is only asked about a layout that could not be inferred. */
     val csvImporter = com.publabs.bigspender.ingest.CsvImporter(
-        importPayloads, importPipeline, imports, accounts, csvMappings,
+        importPayloads, importPipeline, imports, accounts, csvMappings, categories,
     ) { ai.csvLayoutAdvisor }
 
     /** File import from the pickers, "Open with" and the share target: screenshots, PDFs and CSV exports. */

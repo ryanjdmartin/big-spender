@@ -87,14 +87,14 @@ class CategorizationService(
 
     /**
      * Fills in `suggestedSubcategoryId` / `suggestionSource` / `suggestionConfidence` on staged rows
-     * from the index and the rules. Rows the user already categorised in review (MANUAL) are kept.
+     * from the index and the rules. Rows categorised in review (MANUAL) or by the file (FILE) are kept.
      * Nothing is written; the caller stores the returned rows.
      */
     suspend fun suggestForStaged(rows: List<StagedTransaction>): List<StagedTransaction> {
-        val open = rows.filter { it.suggestionSource != CategorySource.MANUAL }
+        val open = rows.filter { !it.isChosen() }
         val decisions = decide(open.map { it.toRequest() })
         return rows.map { row ->
-            if (row.suggestionSource == CategorySource.MANUAL) return@map row
+            if (row.isChosen()) return@map row
             val d = decisions[row.id]
             when {
                 d != null -> row.copy(
@@ -355,6 +355,9 @@ class CategorizationService(
 
     private fun groupKey(normalizedMerchant: String, rawDescription: String, direction: Direction): String =
         "${normalizedMerchant.ifBlank { rawDescription.trim().lowercase() }}|$direction"
+
+    private fun StagedTransaction.isChosen() =
+        suggestionSource == CategorySource.MANUAL || suggestionSource == CategorySource.FILE
 
     private fun StagedTransaction.toRequest() =
         CategorizationRequest(id, rawDescription, normalizedMerchant, direction, accountId)

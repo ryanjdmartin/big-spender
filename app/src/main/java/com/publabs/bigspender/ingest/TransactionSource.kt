@@ -19,6 +19,8 @@ data class CandidateTransaction(
     val postedDate: LocalDate? = null,
     /** True for notification captures that a later statement row should replace. */
     val provisional: Boolean = false,
+    /** Set when the source itself says the category (a spreadsheet that was already categorised). */
+    val subcategoryId: String? = null,
 )
 
 /**

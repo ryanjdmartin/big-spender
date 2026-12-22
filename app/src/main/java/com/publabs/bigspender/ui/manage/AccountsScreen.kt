@@ -28,6 +28,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,14 +46,19 @@ import androidx.lifecycle.viewModelScope
 import com.publabs.bigspender.data.entity.Account
 import com.publabs.bigspender.data.model.AccountType
 import com.publabs.bigspender.data.model.Institution
+import com.publabs.bigspender.data.model.TransactionFilter
 import com.publabs.bigspender.data.repo.AccountRepository
+import com.publabs.bigspender.data.repo.TransactionRepository
 import com.publabs.bigspender.ui.components.AppScreen
+import com.publabs.bigspender.ui.components.DateField
 import com.publabs.bigspender.ui.components.DropdownField
 import com.publabs.bigspender.ui.components.EmptyState
 import com.publabs.bigspender.ui.components.LoadingBox
 import com.publabs.bigspender.ui.components.SnackbarMessages
 import com.publabs.bigspender.ui.components.StatusPill
 import com.publabs.bigspender.ui.containerViewModel
+import com.publabs.bigspender.ui.formatDate
+import java.time.LocalDate
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
@@ -70,7 +76,10 @@ data class AccountDraft(
     val archived: Boolean = false,
 )
 
-class AccountsViewModel(private val accounts: AccountRepository) : ManageViewModel() {
+class AccountsViewModel(
+    private val accounts: AccountRepository,
+    private val transactions: TransactionRepository,
+) : ManageViewModel() {
     /** Active accounts first, then archived; null while loading. */
     val accountList: StateFlow<List<Account>?> = accounts.observeAll(includeArchived = true)
         .map<List<Account>, List<Account>?> { list -> list.sortedBy { it.archived } }
@@ -99,15 +108,24 @@ class AccountsViewModel(private val accounts: AccountRepository) : ManageViewMod
         }
         say("Account saved")
     }
+
+    suspend fun countInRange(accountId: String, from: LocalDate, to: LocalDate): Int =
+        transactions.query(TransactionFilter(accountId = accountId, from = from, to = to, limit = Int.MAX_VALUE)).size
+
+    fun deleteInRange(accountId: String, from: LocalDate, to: LocalDate) = guarded {
+        val deleted = transactions.deleteRange(accountId, from, to)
+        say("Deleted $deleted transaction${if (deleted == 1) "" else "s"}")
+    }
 }
 
 @Composable
 fun AccountsScreen(onBack: () -> Unit) {
-    val viewModel = containerViewModel { AccountsViewModel(it.accounts) }
+    val viewModel = containerViewModel { AccountsViewModel(it.accounts, it.transactions) }
     val list by viewModel.accountList.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     SnackbarMessages(viewModel.messages, snackbar)
     var editing by remember { mutableStateOf<AccountDraft?>(null) }
+    var clearing by remember { mutableStateOf<AccountDraft?>(null) }
 
     AppScreen(
         title = "Accounts",
@@ -166,13 +184,69 @@ fun AccountsScreen(onBack: () -> Unit) {
         AccountEditDialog(
             initial = draft,
             onSave = { viewModel.save(it); editing = null },
+            onDeleteRange = { clearing = draft; editing = null },
             onDismiss = { editing = null },
+        )
+    }
+    clearing?.let { draft ->
+        DeleteRangeDialog(
+            accountName = draft.name,
+            count = { from, to -> viewModel.countInRange(draft.id!!, from, to) },
+            onDelete = { from, to -> viewModel.deleteInRange(draft.id!!, from, to); clearing = null },
+            onDismiss = { clearing = null },
         )
     }
 }
 
+/** Clears part of an account's history, for when another source covers those dates better. */
 @Composable
-private fun AccountEditDialog(initial: AccountDraft, onSave: (AccountDraft) -> Unit, onDismiss: () -> Unit) {
+private fun DeleteRangeDialog(
+    accountName: String,
+    count: suspend (LocalDate, LocalDate) -> Int,
+    onDelete: (LocalDate, LocalDate) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var from by remember { mutableStateOf<LocalDate?>(null) }
+    var to by remember { mutableStateOf<LocalDate?>(null) }
+    var found by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(from, to) {
+        found = null
+        val start = from
+        val end = to
+        if (start != null && end != null && !end.isBefore(start)) found = count(start, end)
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Delete from $accountName") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                DateField("First day", from, { from = it }, Modifier.fillMaxWidth())
+                DateField("Last day", to, { to = it }, Modifier.fillMaxWidth())
+                val start = from
+                val end = to
+                Text(
+                    when {
+                        start == null || end == null -> "Both days are included."
+                        end.isBefore(start) -> "The last day is before the first."
+                        found == null -> "Counting…"
+                        else -> "$found transaction${if (found == 1) "" else "s"} from ${formatDate(start)} to ${formatDate(end)} will be " +
+                            "deleted on both phones. This cannot be undone."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = (found ?: 0) > 0, onClick = { onDelete(from!!, to!!) }) {
+                Text(if ((found ?: 0) > 0) "Delete $found" else "Delete", color = if ((found ?: 0) > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun AccountEditDialog(initial: AccountDraft, onSave: (AccountDraft) -> Unit, onDeleteRange: () -> Unit, onDismiss: () -> Unit) {
     var draft by remember { mutableStateOf(initial) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -216,6 +290,9 @@ private fun AccountEditDialog(initial: AccountDraft, onSave: (AccountDraft) -> U
                     modifier = Modifier.fillMaxWidth(),
                 )
                 SwitchRow("Archived", "Hidden from pickers; its transactions stay", draft.archived) { draft = draft.copy(archived = it) }
+                if (initial.id != null) {
+                    TextButton(onClick = onDeleteRange) { Text("Delete transactions in a date range", color = MaterialTheme.colorScheme.error) }
+                }
             }
         },
         confirmButton = { TextButton(enabled = draft.name.isNotBlank(), onClick = { onSave(draft) }) { Text("Save") } },

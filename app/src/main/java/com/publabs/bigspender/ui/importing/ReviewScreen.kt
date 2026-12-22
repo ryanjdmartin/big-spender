@@ -523,6 +523,7 @@ private fun ReviewRowCard(
                     } else if (label != null) {
                         val source = when (staged.suggestionSource) {
                             CategorySource.MANUAL -> "your pick"
+                            CategorySource.FILE -> "from the file"
                             CategorySource.INDEX -> "learned"
                             CategorySource.RULE -> "rule"
                             CategorySource.AI -> "AI"

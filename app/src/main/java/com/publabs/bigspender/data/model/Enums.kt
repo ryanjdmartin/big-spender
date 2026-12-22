@@ -15,8 +15,11 @@ enum class CategoryKind { EXPENSE, INCOME }
 /** Whether money left (EXPENSE) or arrived (INCOME). Amounts are always positive cents. */
 enum class Direction { EXPENSE, INCOME }
 
-/** How a transaction (or a staged candidate) got its subcategory. */
-enum class CategorySource { NONE, MANUAL, INDEX, RULE, AI }
+/**
+ * How a transaction (or a staged candidate) got its subcategory. FILE is only ever on staged rows:
+ * the imported file named the category. Commit stores it as MANUAL, without teaching the merchant.
+ */
+enum class CategorySource { NONE, MANUAL, INDEX, RULE, AI, FILE }
 
 enum class SourceType { SCREENSHOT, PDF, NOTIFICATION, MANUAL, RECEIPT, OPEN_BANKING, CSV }
 

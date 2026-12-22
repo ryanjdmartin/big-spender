@@ -7,12 +7,16 @@ import com.publabs.bigspender.data.entity.Account
 import com.publabs.bigspender.data.entity.ImportBatch
 import com.publabs.bigspender.data.model.AccountType
 import com.publabs.bigspender.data.model.BatchStatus
+import com.publabs.bigspender.data.model.CategoryKind
+import com.publabs.bigspender.data.model.Direction
 import com.publabs.bigspender.data.model.SourceType
 import com.publabs.bigspender.data.repo.AccountRepository
+import com.publabs.bigspender.data.repo.CategoryRepository
 import com.publabs.bigspender.data.repo.ImportRepository
 import com.publabs.bigspender.domain.csv.CsvAccounts
 import com.publabs.bigspender.domain.csv.CsvAnalysis
 import com.publabs.bigspender.domain.csv.CsvAnalyzer
+import com.publabs.bigspender.domain.csv.CsvCategoryName
 import com.publabs.bigspender.domain.csv.CsvMapping
 import com.publabs.bigspender.domain.csv.CsvProfiles
 import com.publabs.bigspender.domain.csv.CsvReader
@@ -79,6 +83,7 @@ class CsvImporter(
     private val imports: ImportRepository,
     private val accounts: AccountRepository,
     private val mappings: CsvMappingStore,
+    private val categories: CategoryRepository,
     /** Read on every use, because `AppContainer.ai` is swapped when a key is configured. */
     private val advisor: () -> CsvLayoutAdvisor,
 ) {
@@ -252,6 +257,7 @@ class CsvImporter(
         }
 
         val rowCount = plans.sumOf { it.rows.size }
+        val categoryIds = if (plans.any { p -> p.rows.any { it.category != null } }) categoryLookup() else CategoryLookup(emptyMap())
         val batchId = pipeline.stageDocuments(
             documents = plans.map { plan ->
                 plan.rows.map { row ->
@@ -263,6 +269,7 @@ class CsvImporter(
                         rawDescription = row.description,
                         postedDate = row.postedDate,
                         provisional = row.pending,
+                        subcategoryId = row.category?.let { categoryIds.find(it, row.direction) },
                     )
                 }
             },
@@ -280,8 +287,31 @@ class CsvImporter(
                 // Suggestions are optional; the rows are staged either way.
             }
         }
-        val warnings = plans.flatMap { plan -> plan.warnings.map { if (several) "${plan.meta.name}: $it" else it } }
+        val warnings = plans.flatMap { plan -> (plan.warnings + listOfNotNull(categoryIds.missing(plan.rows))).map { if (several) "${plan.meta.name}: $it" else it } }
         return ImportOutcome(batchId, rowCount, warnings)
+    }
+
+    private suspend fun categoryLookup() = CategoryLookup(
+        categories.getTree().flatMap { node ->
+            node.subcategories.map { Triple(node.category.name.key(), it.name.key(), node.category.kind) to it.id }
+        }.toMap(),
+    )
+
+    /** The household's subcategories by the names a file may use for them. */
+    private class CategoryLookup(private val ids: Map<Triple<String, String, CategoryKind>, String>) {
+        /** The kind matching [direction] first; the other one too, since a refund is money in on an expense category. */
+        fun find(name: CsvCategoryName, direction: Direction): String? {
+            val kinds = if (direction == Direction.EXPENSE) CategoryKind.entries else CategoryKind.entries.reversed()
+            return kinds.firstNotNullOfOrNull { ids[Triple(name.category.key(), name.subcategory.key(), it)] }
+        }
+
+        fun missing(rows: List<CsvRow>): String? {
+            val unknown = rows.filter { row -> row.category?.let { find(it, row.direction) == null } == true }
+            if (unknown.isEmpty()) return null
+            val names = unknown.map { "${it.category!!.category} > ${it.category.subcategory}" }.distinct()
+            return "${unknown.size} row${if (unknown.size == 1) "" else "s"} name a category you do not have (${names.joinToString(", ")}). " +
+                "To keep them, discard this import, add those under Categories and import the file again."
+        }
     }
 
     private suspend fun plan(
@@ -410,6 +440,8 @@ class CsvImporter(
     }
 
     companion object {
+        private fun String.key() = trim().lowercase()
+
         const val META_FILE = "csv.json"
 
         /** Rows shown to Claude when it is asked about a layout. */
