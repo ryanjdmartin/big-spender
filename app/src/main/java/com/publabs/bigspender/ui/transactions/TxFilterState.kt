@@ -72,6 +72,17 @@ data class TxFilterState(
             provisionalOnly, excluded != ExcludedFilter.HIDE, secret != SecretFilter.HIDE, showCancelledOut,
         ).count { it }
 
+    /** Whether [cleared] would change anything: a filter is set besides the search text, which has its own clear button. */
+    val canReset: Boolean get() = this != cleared()
+
+    /** What was changed about the normally hidden rows, in words ("Excluded only"). */
+    val hiddenItemLabels: List<String>
+        get() = listOfNotNull(
+            excluded.label.takeIf { excluded != ExcludedFilter.HIDE },
+            "Cancelled out shown".takeIf { showCancelledOut },
+            secret.label.takeIf { secret != SecretFilter.HIDE },
+        )
+
     /** The same filter with everything but the search text reset. */
     fun cleared(): TxFilterState = TxFilterState(text = text)
 

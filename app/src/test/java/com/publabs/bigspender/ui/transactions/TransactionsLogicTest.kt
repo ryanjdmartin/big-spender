@@ -181,4 +181,21 @@ class TransactionsLogicTest {
         assertEquals(false, TxFilterState().showCancelledOut)
         assertEquals(1, TxFilterState(showCancelledOut = true).activeCount)
     }
+
+    @Test
+    fun `reset is offered for filters but not for search text alone`() {
+        assertEquals(false, TxFilterState().canReset)
+        assertEquals(false, TxFilterState(text = "gas").canReset)
+        assertEquals(true, TxFilterState(text = "gas", accountId = "visa").canReset)
+        assertEquals(true, TxFilterState(showCancelledOut = true).canReset)
+    }
+
+    @Test
+    fun `hidden item choices are named`() {
+        assertEquals(emptyList<String>(), TxFilterState().hiddenItemLabels)
+        assertEquals(
+            listOf("Excluded only", "Cancelled out shown", "Secret shown"),
+            TxFilterState(excluded = ExcludedFilter.ONLY, showCancelledOut = true, secret = SecretFilter.SHOW).hiddenItemLabels,
+        )
+    }
 }

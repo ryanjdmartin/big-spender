@@ -52,6 +52,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -301,98 +304,91 @@ private fun FilterBar(
 ) {
     val filter = state.filter
     var customDates by remember { mutableStateOf(false) }
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val today = LocalDate.now()
-        val thisMonth = YearMonth.from(today)
-        MenuChip(
-            label = when {
-                filter.from == null && filter.to == null -> "Any date"
-                filter.from != null && filter.to != null -> "${formatDateShort(filter.from)} – ${formatDate(filter.to)}"
-                filter.from != null -> "From ${formatDate(filter.from)}"
-                else -> "To ${formatDate(filter.to!!)}"
-            },
-            active = filter.from != null || filter.to != null,
-            options = listOf(
-                "Any date" to { setFilter { it.copy(from = null, to = null) } },
-                "This month" to { setFilter { it.copy(from = thisMonth.atDay(1), to = thisMonth.atEndOfMonth()) } },
-                "Last month" to { setFilter { it.copy(from = thisMonth.minusMonths(1).atDay(1), to = thisMonth.minusMonths(1).atEndOfMonth()) } },
-                "Last 90 days" to { setFilter { it.copy(from = today.minusDays(89), to = today) } },
-                "This year" to { setFilter { it.copy(from = today.withDayOfYear(1), to = today) } },
-                "Choose dates…" to { customDates = true },
-            ),
-        )
-        MenuChip(
-            label = state.accounts.firstOrNull { it.id == filter.accountId }?.name ?: if (filter.accountId != null) "One account" else "All accounts",
-            active = filter.accountId != null,
-            options = listOf("All accounts" to { setFilter { it.copy(accountId = null) } }) +
-                state.accounts.map { account -> account.name to { setFilter { it.copy(accountId = account.id) } } },
-        )
-        val categoryLabel = when {
-            filter.subcategoryId != null -> state.lookup.subcategoryName(filter.subcategoryId) ?: "One subcategory"
-            filter.categoryId != null -> state.lookup.category(filter.categoryId)?.name ?: "One category"
-            else -> null
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        // Outside the scrolling part, so it stays in reach however far the chips are scrolled.
+        if (filter.canReset) {
+            TextButton(onClick = { setFilter { it.cleared() } }, modifier = Modifier.padding(start = 8.dp)) { Text("Reset") }
         }
-        FilterChip(
-            selected = categoryLabel != null,
-            // Tapping a set category filter clears it; tapping the empty one opens the picker.
-            onClick = { if (categoryLabel != null) setFilter { it.copy(categoryId = null, subcategoryId = null) } else onPickCategory() },
-            label = { Text(categoryLabel ?: "Any category") },
-            trailingIcon = {
-                if (categoryLabel != null) {
-                    Icon(
-                        Icons.Outlined.Clear,
-                        contentDescription = "Clear category filter",
-                        modifier = Modifier.size(18.dp),
-                    )
-                } else Icon(Icons.Outlined.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
-            },
-        )
-        // Both ticked (or neither) means no restriction.
-        CheckMenuChip(
-            label = when (filter.direction) {
-                Direction.EXPENSE -> "Money out"
-                Direction.INCOME -> "Money in"
-                null -> "In and out"
-            },
-            active = filter.direction != null,
-            items = listOf(
-                CheckItem("Money out", filter.direction != Direction.INCOME) {
-                    setFilter { it.copy(direction = if (it.direction == null) Direction.INCOME else null) }
+        Row(
+            Modifier
+                .weight(1f)
+                .horizontalScroll(rememberScrollState())
+                .padding(start = if (filter.canReset) 4.dp else 16.dp, end = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val today = LocalDate.now()
+            val thisMonth = YearMonth.from(today)
+            MenuChip(
+                label = when {
+                    filter.from == null && filter.to == null -> "Any date"
+                    filter.from != null && filter.to != null -> "${formatDateShort(filter.from)} – ${formatDate(filter.to)}"
+                    filter.from != null -> "From ${formatDate(filter.from)}"
+                    else -> "To ${formatDate(filter.to!!)}"
                 },
-                CheckItem("Money in", filter.direction != Direction.EXPENSE) {
-                    setFilter { it.copy(direction = if (it.direction == null) Direction.EXPENSE else null) }
+                active = filter.from != null || filter.to != null,
+                options = listOf(
+                    "Any date" to { setFilter { it.copy(from = null, to = null) } },
+                    "This month" to { setFilter { it.copy(from = thisMonth.atDay(1), to = thisMonth.atEndOfMonth()) } },
+                    "Last month" to { setFilter { it.copy(from = thisMonth.minusMonths(1).atDay(1), to = thisMonth.minusMonths(1).atEndOfMonth()) } },
+                    "Last 90 days" to { setFilter { it.copy(from = today.minusDays(89), to = today) } },
+                    "This year" to { setFilter { it.copy(from = today.withDayOfYear(1), to = today) } },
+                    "Choose dates…" to { customDates = true },
+                ),
+            )
+            MenuChip(
+                label = state.accounts.firstOrNull { it.id == filter.accountId }?.name ?: if (filter.accountId != null) "One account" else "All accounts",
+                active = filter.accountId != null,
+                options = listOf("All accounts" to { setFilter { it.copy(accountId = null) } }) +
+                    state.accounts.map { account -> account.name to { setFilter { it.copy(accountId = account.id) } } },
+            )
+            val categoryLabel = when {
+                filter.subcategoryId != null -> state.lookup.subcategoryName(filter.subcategoryId) ?: "One subcategory"
+                filter.categoryId != null -> state.lookup.category(filter.categoryId)?.name ?: "One category"
+                else -> null
+            }
+            FilterChip(
+                selected = categoryLabel != null,
+                // Tapping a set category filter clears it; tapping the empty one opens the picker.
+                onClick = { if (categoryLabel != null) setFilter { it.copy(categoryId = null, subcategoryId = null) } else onPickCategory() },
+                label = { Text(categoryLabel ?: "Any category") },
+                trailingIcon = {
+                    if (categoryLabel != null) {
+                        Icon(
+                            Icons.Outlined.Clear,
+                            contentDescription = "Clear category filter",
+                            modifier = Modifier.size(18.dp),
+                        )
+                    } else Icon(Icons.Outlined.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
                 },
-            ),
-        )
-        // Narrowing: only rows of these kinds. Excluded and secret rows are otherwise hidden.
-        val only = listOf(
-            CheckItem("Uncategorised", filter.uncategorizedOnly) { setFilter { it.copy(uncategorizedOnly = !it.uncategorizedOnly) } },
-            CheckItem("Awaiting statement", filter.provisionalOnly) { setFilter { it.copy(provisionalOnly = !it.provisionalOnly) } },
-            CheckItem("Excluded", filter.excluded == ExcludedFilter.ONLY) {
-                setFilter { it.copy(excluded = if (it.excluded == ExcludedFilter.ONLY) ExcludedFilter.HIDE else ExcludedFilter.ONLY) }
-            },
-            CheckItem("Secret", filter.secret == SecretFilter.ONLY) {
-                setFilter { it.copy(secret = if (it.secret == SecretFilter.ONLY) SecretFilter.HIDE else SecretFilter.ONLY) }
-            },
-        )
-        CheckMenuChip(label = summaryLabel("Only", only), active = only.any { it.checked }, items = only)
-        // Widening: rows that are normally left out of the list.
-        val also = listOf(
-            CheckItem("Excluded", filter.excluded != ExcludedFilter.HIDE) {
-                setFilter { it.copy(excluded = if (it.excluded == ExcludedFilter.HIDE) ExcludedFilter.SHOW else ExcludedFilter.HIDE) }
-            },
-            CheckItem("Cancelled out", filter.showCancelledOut) { setFilter { it.copy(showCancelledOut = !it.showCancelledOut) } },
-            CheckItem("Secret", filter.secret != SecretFilter.HIDE) {
-                setFilter { it.copy(secret = if (it.secret == SecretFilter.HIDE) SecretFilter.SHOW else SecretFilter.HIDE) }
-            },
-        )
-        CheckMenuChip(label = summaryLabel("Also show", also), active = also.any { it.checked }, items = also)
-        if (filter.activeCount > 0) {
-            TextButton(onClick = { setFilter { it.cleared() } }) { Text("Reset") }
+            )
+            // Both ticked (or neither) means no restriction.
+            CheckMenuChip(
+                label = when (filter.direction) {
+                    Direction.EXPENSE -> "Money out"
+                    Direction.INCOME -> "Money in"
+                    null -> "In and out"
+                },
+                active = filter.direction != null,
+                items = listOf(
+                    CheckItem("Money out", filter.direction != Direction.INCOME) {
+                        setFilter { it.copy(direction = if (it.direction == null) Direction.INCOME else null) }
+                    },
+                    CheckItem("Money in", filter.direction != Direction.EXPENSE) {
+                        setFilter { it.copy(direction = if (it.direction == null) Direction.EXPENSE else null) }
+                    },
+                ),
+            )
+            val status = listOf(
+                CheckItem("Uncategorised", filter.uncategorizedOnly) { setFilter { it.copy(uncategorizedOnly = !it.uncategorizedOnly) } },
+                CheckItem("Awaiting statement", filter.provisionalOnly) { setFilter { it.copy(provisionalOnly = !it.provisionalOnly) } },
+            )
+            CheckMenuChip(
+                label = status.filter { it.checked }.joinToString(" + ") { it.label }.ifEmpty { "Any status" },
+                active = status.any { it.checked },
+                items = status,
+            )
+            HiddenItemsChip(filter, setFilter)
         }
     }
     if (customDates) {
@@ -446,16 +442,6 @@ internal fun MenuChip(label: String, active: Boolean, options: List<Pair<String,
 
 internal class CheckItem(val label: String, val checked: Boolean, val onToggle: () -> Unit)
 
-/** "Only" with nothing ticked, "Only: Secret" with one, "Only: 2" with more. */
-internal fun summaryLabel(title: String, items: List<CheckItem>): String {
-    val ticked = items.filter { it.checked }
-    return when (ticked.size) {
-        0 -> title
-        1 -> "$title: ${ticked.single().label}"
-        else -> "$title: ${ticked.size}"
-    }
-}
-
 /** A chip whose menu is a list of checkboxes; it stays open while boxes are ticked. */
 @Composable
 internal fun CheckMenuChip(label: String, active: Boolean, items: List<CheckItem>) {
@@ -474,6 +460,59 @@ internal fun CheckMenuChip(label: String, active: Boolean, items: List<CheckItem
                     leadingIcon = { Checkbox(checked = item.checked, onCheckedChange = null) },
                     onClick = item.onToggle,
                     modifier = Modifier.toggleable(value = item.checked, role = Role.Checkbox, onValueChange = { item.onToggle() }),
+                )
+            }
+        }
+    }
+}
+
+/** The kinds of row the list normally leaves out, each with its own hide / show / only choice. */
+@Composable
+private fun HiddenItemsChip(filter: TxFilterState, setFilter: ((TxFilterState) -> TxFilterState) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val changed = filter.hiddenItemLabels
+    Box {
+        FilterChip(
+            selected = changed.isNotEmpty(),
+            onClick = { open = true },
+            label = { Text(if (changed.size > 1) "Hidden items: ${changed.size}" else changed.singleOrNull() ?: "Hidden items", maxLines = 1) },
+            trailingIcon = { Icon(Icons.Outlined.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp)) },
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            HiddenItemChoice(
+                title = "Excluded",
+                options = listOf("Hide" to ExcludedFilter.HIDE, "Show" to ExcludedFilter.SHOW, "Only" to ExcludedFilter.ONLY),
+                selected = filter.excluded,
+                onSelect = { choice -> setFilter { it.copy(excluded = choice) } },
+            )
+            HiddenItemChoice(
+                title = "Cancelled out",
+                options = listOf("Hide" to false, "Show" to true),
+                selected = filter.showCancelledOut,
+                onSelect = { choice -> setFilter { it.copy(showCancelledOut = choice) } },
+            )
+            HiddenItemChoice(
+                title = "Secret",
+                options = listOf("Hide" to SecretFilter.HIDE, "Show" to SecretFilter.SHOW, "Only" to SecretFilter.ONLY),
+                selected = filter.secret,
+                onSelect = { choice -> setFilter { it.copy(secret = choice) } },
+            )
+        }
+    }
+}
+
+@Composable
+private fun <T> HiddenItemChoice(title: String, options: List<Pair<String, T>>, selected: T, onSelect: (T) -> Unit) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Text(title, style = MaterialTheme.typography.labelLarge)
+        SingleChoiceSegmentedButtonRow(Modifier.width(240.dp)) {
+            options.forEachIndexed { index, (label, value) ->
+                SegmentedButton(
+                    selected = value == selected,
+                    onClick = { onSelect(value) },
+                    shape = SegmentedButtonDefaults.itemShape(index, options.size),
+                    icon = {},
+                    label = { Text(label, maxLines = 1) },
                 )
             }
         }
