@@ -92,6 +92,10 @@ class AppContainer(
     val categorization = com.publabs.bigspender.domain.categorize.CategorizationService(
         transactions, merchantMappings, categoryRules, categories, accounts,
     ) { ai.categorizer }
+    /** Moving a subcategory to another category; deleting subcategories and categories. */
+    val categoryEditor = com.publabs.bigspender.domain.categorize.CategoryEditor(
+        categories, subcategories, transactions, transactionSplits, merchantMappings, categoryRules, imports, transactionRunner,
+    )
     val updater by lazy { com.publabs.bigspender.update.AppUpdater(context.applicationContext, settings) }
     val etransfers = com.publabs.bigspender.domain.etransfer.EtransferLabeler(transactions, categorization)
     val exclusions = com.publabs.bigspender.domain.exclude.ExclusionService(exclusionRules, transactions, transactionRunner)

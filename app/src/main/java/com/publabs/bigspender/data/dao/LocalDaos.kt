@@ -7,6 +7,7 @@ import com.publabs.bigspender.data.entity.CapturedNotification
 import com.publabs.bigspender.data.entity.ChatMessage
 import com.publabs.bigspender.data.entity.ImportBatch
 import com.publabs.bigspender.data.entity.StagedTransaction
+import com.publabs.bigspender.data.model.CategorySource
 import com.publabs.bigspender.data.model.BatchStatus
 import kotlinx.coroutines.flow.Flow
 
@@ -41,6 +42,15 @@ interface ImportDao {
 
     @Query("SELECT * FROM staged_transactions WHERE id = :id")
     suspend fun getStagedById(id: String): StagedTransaction?
+
+    @Query("UPDATE staged_transactions SET suggestedSubcategoryId = :to WHERE suggestedSubcategoryId = :from")
+    suspend fun moveSuggestions(from: String, to: String)
+
+    @Query(
+        "UPDATE staged_transactions SET suggestedSubcategoryId = NULL, suggestionSource = :none, suggestionConfidence = NULL " +
+            "WHERE suggestedSubcategoryId = :subcategoryId",
+    )
+    suspend fun clearSuggestions(subcategoryId: String, none: CategorySource)
 
     @Query("DELETE FROM staged_transactions WHERE id = :id")
     suspend fun deleteStaged(id: String)

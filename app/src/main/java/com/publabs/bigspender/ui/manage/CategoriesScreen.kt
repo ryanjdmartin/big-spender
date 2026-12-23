@@ -64,6 +64,8 @@ import com.publabs.bigspender.data.model.CategoryKind
 import com.publabs.bigspender.data.repo.CategoryRepository
 import com.publabs.bigspender.data.repo.CategoryWithSubcategories
 import com.publabs.bigspender.data.repo.SubcategoryRepository
+import com.publabs.bigspender.domain.categorize.CategoryEditor
+import com.publabs.bigspender.domain.categorize.SubcategoryUsage
 import com.publabs.bigspender.ui.centsToInput
 import com.publabs.bigspender.ui.components.AmountField
 import com.publabs.bigspender.ui.components.AppScreen
@@ -78,15 +80,72 @@ import com.publabs.bigspender.ui.components.StatusPill
 import com.publabs.bigspender.ui.containerViewModel
 import com.publabs.bigspender.ui.formatCents
 import com.publabs.bigspender.ui.parseCents
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
+/** What the user is asked to confirm deleting: one subcategory, or a category with all of its subcategories. */
+data class DeleteRequest(
+    val categoryId: String?,
+    val subcategoryId: String?,
+    val name: String,
+    /** The subcategories that would go. */
+    val subcategoryIds: List<String>,
+    val usage: SubcategoryUsage,
+)
+
+/** The delete dialog's account of what is filed under the thing being deleted. */
+internal fun usageText(name: String, usage: SubcategoryUsage): String {
+    if (usage.isEmpty) return "Nothing is filed under $name."
+    fun count(n: Int, one: String) = "$n ${if (n == 1) one else one + "s"}"
+    val filers = listOfNotNull(
+        count(usage.merchants, "merchant").takeIf { usage.merchants > 0 },
+        count(usage.rules, "rule").takeIf { usage.rules > 0 },
+    ).joinToString(" and ")
+    return listOfNotNull(
+        "${count(usage.transactions, "transaction")} ${if (usage.transactions == 1) "is" else "are"} filed under $name.".takeIf { usage.transactions > 0 },
+        "$filers file${if (usage.merchants + usage.rules == 1) "s" else ""} new ones there.".takeIf { filers.isNotEmpty() },
+    ).joinToString(" ")
+}
+
 class CategoriesViewModel(
     private val categories: CategoryRepository,
     private val subcategories: SubcategoryRepository,
+    private val editor: CategoryEditor,
 ) : ManageViewModel() {
+    private val _deleting = MutableStateFlow<DeleteRequest?>(null)
+    val deleting: StateFlow<DeleteRequest?> = _deleting
+
+    fun askDeleteSubcategory(sub: Subcategory) = guarded {
+        _deleting.value = DeleteRequest(null, sub.id, sub.name, listOf(sub.id), editor.usage(listOf(sub.id)))
+    }
+
+    fun askDeleteCategory(category: Category) = guarded {
+        val ids = editor.subcategoryIdsOf(category.id)
+        _deleting.value = DeleteRequest(category.id, null, category.name, ids, editor.usage(ids))
+    }
+
+    fun cancelDelete() {
+        _deleting.value = null
+    }
+
+    /** [moveTo]: the subcategory that takes over what was filed under the deleted ones, with its name; null leaves it uncategorised. */
+    fun delete(request: DeleteRequest, moveTo: Subcategory?) = guarded {
+        _deleting.value = null
+        val done = if (request.categoryId != null) editor.deleteCategory(request.categoryId, moveTo?.id)
+        else editor.deleteSubcategory(request.subcategoryId!!, moveTo?.id)
+        val n = done.transactions
+        say(
+            "Deleted ${request.name}." + when {
+                n == 0 -> ""
+                moveTo != null -> " $n transaction${if (n == 1) "" else "s"} moved to ${moveTo.name}."
+                else -> " $n transaction${if (n == 1) " is" else "s are"} now uncategorised."
+            },
+        )
+    }
+
     /** The whole tree including archived rows; null while loading. */
     val tree: StateFlow<List<CategoryWithSubcategories>?> = categories.observeTree(includeArchived = true)
         .map<List<CategoryWithSubcategories>, List<CategoryWithSubcategories>?> { it }
@@ -130,6 +189,8 @@ class CategoriesViewModel(
         } else {
             subcategories.update(id) { it.copy(name = clean) }
             subcategories.setBudget(id, budget?.takeIf { it > 0 })
+            // A different category chosen in the dialog moves it there, last in the list.
+            editor.moveSubcategory(id, categoryId)
         }
     }
 
@@ -149,14 +210,15 @@ class CategoriesViewModel(
 
 private sealed interface CategoryDialog {
     data class EditCategory(val category: Category?, val kind: CategoryKind) : CategoryDialog
-    data class EditSubcategory(val subcategory: Subcategory?, val categoryId: String, val categoryName: String) : CategoryDialog
+    data class EditSubcategory(val subcategory: Subcategory?, val categoryId: String) : CategoryDialog
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CategoriesScreen() {
-    val viewModel = containerViewModel { CategoriesViewModel(it.categories, it.subcategories) }
+    val viewModel = containerViewModel { CategoriesViewModel(it.categories, it.subcategories, it.categoryEditor) }
     val tree by viewModel.tree.collectAsStateWithLifecycle()
+    val deleting by viewModel.deleting.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     SnackbarMessages(viewModel.messages, snackbar)
 
@@ -207,9 +269,10 @@ fun CategoriesScreen() {
                             canMoveUp = index > 0,
                             canMoveDown = index < active.lastIndex,
                             onEdit = { dialog = CategoryDialog.EditCategory(node.category, tab) },
-                            onAddSub = { dialog = CategoryDialog.EditSubcategory(null, node.category.id, node.category.name) },
+                            onAddSub = { dialog = CategoryDialog.EditSubcategory(null, node.category.id) },
                             onMove = { viewModel.moveCategory(node.category.id, it) },
                             onArchive = { viewModel.setCategoryArchived(node.category.id, true) },
+                            onDelete = { viewModel.askDeleteCategory(node.category) },
                         )
                     }
                     val activeSubs = node.subcategories.filter { !it.archived }
@@ -220,9 +283,10 @@ fun CategoriesScreen() {
                             sub = sub,
                             canMoveUp = position > 0,
                             canMoveDown = position in 0 until activeSubs.lastIndex,
-                            onEdit = { dialog = CategoryDialog.EditSubcategory(sub, node.category.id, node.category.name) },
+                            onEdit = { dialog = CategoryDialog.EditSubcategory(sub, node.category.id) },
                             onMove = { viewModel.moveSubcategory(sub.id, it) },
                             onArchive = { viewModel.setSubcategoryArchived(sub.id, !sub.archived) },
+                            onDelete = { viewModel.askDeleteSubcategory(sub) },
                         )
                     }
                     item(key = "d-" + node.category.id) { HorizontalDivider() }
@@ -252,12 +316,15 @@ fun CategoriesScreen() {
                             }
                             StatusPill("Archived", Icons.Outlined.Archive)
                             TextButton(onClick = { viewModel.setCategoryArchived(node.category.id, false) }) { Text("Restore") }
+                            TextButton(onClick = { viewModel.askDeleteCategory(node.category) }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
                         }
                     }
                 }
                 item(key = "note") {
                     Text(
-                        "Archiving hides a category from pickers; its past transactions keep it and still count in reports.",
+                        "Archiving hides a category from pickers; its past transactions keep it and still count in reports. " +
+                            "Deleting removes it: its transactions become uncategorised or move to a category you pick. " +
+                            "To put a subcategory under another category, edit it.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(16.dp),
@@ -277,16 +344,38 @@ fun CategoriesScreen() {
             },
             onDismiss = { dialog = null },
         )
-        is CategoryDialog.EditSubcategory -> SubcategoryEditDialog(
-            subcategory = d.subcategory,
-            categoryName = d.categoryName,
-            onSave = { name, budget ->
-                viewModel.saveSubcategory(d.subcategory?.id, d.categoryId, name, budget)
-                dialog = null
-            },
-            onDismiss = { dialog = null },
-        )
+        is CategoryDialog.EditSubcategory -> {
+            val parent = tree.orEmpty().firstOrNull { it.category.id == d.categoryId }?.category
+            SubcategoryEditDialog(
+                subcategory = d.subcategory,
+                categoryId = d.categoryId,
+                // Where it can live: the active categories of its kind, and where it is now.
+                categories = tree.orEmpty().map { it.category }
+                    .filter { it.id == d.categoryId || (it.kind == parent?.kind && !it.archived) },
+                onSave = { categoryId, name, budget ->
+                    viewModel.saveSubcategory(d.subcategory?.id, categoryId, name, budget)
+                    dialog = null
+                },
+                onDismiss = { dialog = null },
+            )
+        }
         null -> Unit
+    }
+
+    deleting?.let { request ->
+        val all = tree.orEmpty()
+        val kind = all.firstOrNull { node ->
+            node.category.id == request.categoryId || node.subcategories.any { it.id == request.subcategoryId }
+        }?.category?.kind
+        DeleteDialog(
+            request = request,
+            // Somewhere else of the same kind that is still in use.
+            targets = all.filter { it.category.kind == kind && !it.category.archived }.flatMap { node ->
+                node.subcategories.filter { !it.archived && it.id !in request.subcategoryIds }.map { MoveTarget(it, "${node.category.name} › ${it.name}") }
+            },
+            onDelete = { viewModel.delete(request, it) },
+            onDismiss = viewModel::cancelDelete,
+        )
     }
 }
 
@@ -300,6 +389,7 @@ private fun CategoryHeader(
     onAddSub: () -> Unit,
     onMove: (Int) -> Unit,
     onArchive: () -> Unit,
+    onDelete: () -> Unit,
 ) {
     val budget = node.subcategories.filter { !it.archived }.sumOf { it.monthlyBudgetCents ?: 0L }
     Row(
@@ -331,6 +421,7 @@ private fun CategoryHeader(
             onEdit = onEdit,
             onMove = onMove,
             onArchive = onArchive,
+            onDelete = onDelete,
         )
     }
 }
@@ -343,6 +434,7 @@ private fun SubcategoryRow(
     onEdit: () -> Unit,
     onMove: (Int) -> Unit,
     onArchive: () -> Unit,
+    onDelete: () -> Unit,
 ) {
     Row(
         Modifier
@@ -376,6 +468,7 @@ private fun SubcategoryRow(
             onEdit = onEdit,
             onMove = onMove,
             onArchive = onArchive,
+            onDelete = onDelete,
         )
     }
 }
@@ -389,6 +482,7 @@ private fun RowMenu(
     onEdit: () -> Unit,
     onMove: (Int) -> Unit,
     onArchive: () -> Unit,
+    onDelete: () -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
     Box {
@@ -399,6 +493,7 @@ private fun RowMenu(
             DropdownMenuItem(text = { Text("Move up") }, enabled = canMoveUp, onClick = { onMove(-1) })
             DropdownMenuItem(text = { Text("Move down") }, enabled = canMoveDown, onClick = { onMove(1) })
             DropdownMenuItem(text = { Text(archiveLabel) }, onClick = { open = false; onArchive() })
+            DropdownMenuItem(text = { Text("Delete…", color = MaterialTheme.colorScheme.error) }, onClick = { open = false; onDelete() })
         }
     }
 }
@@ -458,19 +553,36 @@ private fun CategoryEditDialog(
 @Composable
 private fun SubcategoryEditDialog(
     subcategory: Subcategory?,
-    categoryName: String,
-    onSave: (String, String) -> Unit,
+    categoryId: String,
+    categories: List<Category>,
+    onSave: (categoryId: String, name: String, budget: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var parent by remember { mutableStateOf(categories.firstOrNull { it.id == categoryId }) }
     var name by remember { mutableStateOf(subcategory?.name.orEmpty()) }
     var budget by remember { mutableStateOf(subcategory?.monthlyBudgetCents?.let(::centsToInput).orEmpty()) }
     val budgetValid = budget.isBlank() || parseCents(budget) != null
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (subcategory == null) "New subcategory in $categoryName" else "Edit subcategory") },
+        title = { Text(if (subcategory == null) "New subcategory" else "Edit subcategory") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                DropdownField(
+                    label = "Category",
+                    options = categories,
+                    selected = parent,
+                    optionLabel = { it.name },
+                    onSelect = { if (it != null) parent = it },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (subcategory != null && parent?.id != categoryId) {
+                    Text(
+                        "It moves under ${parent?.name}, with its transactions and budget.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 AmountField(
                     value = budget,
                     onValueChange = { budget = it },
@@ -481,7 +593,57 @@ private fun SubcategoryEditDialog(
                 )
             }
         },
-        confirmButton = { TextButton(enabled = name.isNotBlank() && budgetValid, onClick = { onSave(name, budget) }) { Text("Save") } },
+        confirmButton = { TextButton(enabled = name.isNotBlank() && budgetValid, onClick = { onSave(parent?.id ?: categoryId, name, budget) }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+private class MoveTarget(val subcategory: Subcategory, val label: String)
+
+@Composable
+private fun DeleteDialog(request: DeleteRequest, targets: List<MoveTarget>, onDelete: (Subcategory?) -> Unit, onDismiss: () -> Unit) {
+    var moveTo by remember { mutableStateOf<MoveTarget?>(null) }
+    val usage = request.usage
+    val others = request.subcategoryIds.size
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Delete ${request.name}?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (request.categoryId != null && others > 0) {
+                    Text("Its $others ${if (others == 1) "subcategory is" else "subcategories are"} deleted with it.")
+                }
+                Text(usageText(request.name, usage))
+                if (!usage.isEmpty) {
+                    DropdownField(
+                        label = "Move them to",
+                        options = targets,
+                        selected = moveTo,
+                        optionLabel = { it.label },
+                        onSelect = { moveTo = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        nullLabel = "Nowhere: leave uncategorised",
+                    )
+                    val target = moveTo
+                    Text(
+                        when {
+                            target != null -> "Everything filed under ${request.name} will be filed under ${target.subcategory.name}."
+                            usage.merchants + usage.rules > 0 ->
+                                "The transactions become uncategorised, and the merchants and rules are removed so nothing is filed there again."
+                            else -> "The transactions become uncategorised."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    "This happens on both phones and cannot be undone.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { onDelete(moveTo?.subcategory) }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

@@ -7,6 +7,7 @@ import com.publabs.bigspender.data.entity.CapturedNotification
 import com.publabs.bigspender.data.entity.ChatMessage
 import com.publabs.bigspender.data.entity.ImportBatch
 import com.publabs.bigspender.data.entity.StagedTransaction
+import com.publabs.bigspender.data.model.CategorySource
 import com.publabs.bigspender.data.model.BatchStatus
 import com.publabs.bigspender.data.model.ChatRole
 import com.publabs.bigspender.data.model.SourceType
@@ -55,6 +56,10 @@ class ImportRepository(
     suspend fun upsertStaged(item: StagedTransaction) = dao.upsertStaged(listOf(item))
     suspend fun upsertStaged(items: List<StagedTransaction>) = dao.upsertStaged(items)
     suspend fun deleteStaged(id: String) = dao.deleteStaged(id)
+
+    /** Staged rows suggesting [subcategoryId] suggest [replacement] instead, or nothing when it is null. */
+    suspend fun replaceSuggestedSubcategory(subcategoryId: String, replacement: String?) =
+        if (replacement != null) dao.moveSuggestions(subcategoryId, replacement) else dao.clearSuggestions(subcategoryId, CategorySource.NONE)
 
     suspend fun setBatchStatus(id: String, status: BatchStatus, error: String? = null) =
         dao.setBatchStatus(id, status, error)
