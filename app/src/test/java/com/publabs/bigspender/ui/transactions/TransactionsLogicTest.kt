@@ -174,8 +174,10 @@ class TransactionsLogicTest {
             link("full", reimbursement, "fee", "rebate"),
             link("partial", reimbursement, "dentist", "claim"),
             link("transfer", com.publabs.bigspender.data.model.LinkType.INTERNAL_TRANSFER, "out", "in"),
-            // The card side has not been imported yet; it is still not spending.
-            link("payment", com.publabs.bigspender.data.model.LinkType.CARD_PAYMENT, "gone"),
+            link("payment", com.publabs.bigspender.data.model.LinkType.CARD_PAYMENT, "out", "in"),
+            // Recognised from one side only: nothing reconciles it yet, so it stays in the list.
+            link("oneSided", com.publabs.bigspender.data.model.LinkType.CARD_PAYMENT, "buy"),
+            link("otherSideGone", com.publabs.bigspender.data.model.LinkType.CARD_PAYMENT, "out", "gone"),
             link("undoneTransfer", com.publabs.bigspender.data.model.LinkType.INTERNAL_TRANSFER, "out", "in", status = com.publabs.bigspender.data.model.LinkStatus.UNDONE),
             link("undone", reimbursement, "buy", "refund", status = com.publabs.bigspender.data.model.LinkStatus.UNDONE),
             link("missing", reimbursement, "fee", "gone"),

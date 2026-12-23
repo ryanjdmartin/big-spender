@@ -9,6 +9,7 @@ import com.publabs.bigspender.data.model.Direction
 import com.publabs.bigspender.data.model.MappingSource
 import com.publabs.bigspender.data.model.ReportRow
 import com.publabs.bigspender.data.model.TransactionFilter
+import com.publabs.bigspender.domain.search.AmountSearch
 import com.publabs.bigspender.domain.sync.ApplyResult
 import com.publabs.bigspender.domain.sync.HlcClock
 import java.time.LocalDate
@@ -57,6 +58,8 @@ class TransactionRepository(
         excluded = filter.excluded,
         provisional = filter.provisional,
         textPattern = likePattern(filter.text),
+        amountMin = AmountSearch.cents(filter.text)?.first,
+        amountMax = AmountSearch.cents(filter.text)?.last,
         limit = filter.limit,
     )
 
@@ -71,6 +74,8 @@ class TransactionRepository(
         excluded = filter.excluded,
         provisional = filter.provisional,
         textPattern = likePattern(filter.text),
+        amountMin = AmountSearch.cents(filter.text)?.first,
+        amountMax = AmountSearch.cents(filter.text)?.last,
         limit = filter.limit,
     )
 

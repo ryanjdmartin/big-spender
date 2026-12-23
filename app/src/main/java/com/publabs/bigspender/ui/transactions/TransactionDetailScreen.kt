@@ -272,7 +272,17 @@ private fun SectionTitle(text: String) {
 private fun CategorySection(tx: Transaction, state: DetailState, onPick: () -> Unit, onSplit: () -> Unit, onReceipt: () -> Unit) {
     Column(Modifier.padding(16.dp)) {
         SectionTitle("Category")
-        if (state.splits.isEmpty()) {
+        val link = state.link?.link?.takeIf { it.status.isActive && takesNoCategory(it.type) }
+        if (link != null) {
+            val what = linkLabel(link.type)
+            Text(what, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                "Money moved between your own accounts is not spending or income, so it has no category. " +
+                    "If this is not a ${what.lowercase()}, undo that below and it can be categorised.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else if (state.splits.isEmpty()) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AssistChip(
                     onClick = onPick,

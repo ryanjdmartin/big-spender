@@ -208,7 +208,7 @@ fun TransactionsScreen(
             OutlinedTextField(
                 value = state.filter.text,
                 onValueChange = { text -> viewModel.setFilter { it.copy(text = text) } },
-                placeholder = { Text("Search transactions", maxLines = 1) },
+                placeholder = { Text("Search name, note or amount", maxLines = 1) },
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 trailingIcon = {
                     if (state.filter.text.isNotEmpty()) {
@@ -602,27 +602,31 @@ private fun TransactionRow(
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val categoryName = when {
+                    row.linkIsCategory -> row.linkLabel
                     row.splitCount > 0 -> "Split in ${row.splitCount}"
                     tx.subcategoryId != null -> lookup.subcategoryName(tx.subcategoryId) ?: CategoryLookup.UNKNOWN
                     else -> null
                 }
                 AssistChip(
-                    onClick = onCategory,
+                    // A transfer or card payment has no category to pick: the chip opens the row instead.
+                    onClick = if (row.linkIsCategory) onClick else onCategory,
                     label = { Text(categoryName ?: "Categorise", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     leadingIcon = {
                         when {
+                            row.linkIsCategory -> Icon(Icons.AutoMirrored.Outlined.CompareArrows, contentDescription = null, modifier = Modifier.size(16.dp))
                             row.splitCount > 0 -> Icon(Icons.AutoMirrored.Outlined.CallSplit, contentDescription = null, modifier = Modifier.size(16.dp))
                             categoryName != null -> ColorDot(lookup.colorOfSubcategory(tx.subcategoryId))
                             else -> Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         }
                     },
-                    trailingIcon = if (row.oneOff && row.splitCount == 0) {
+                    trailingIcon = if (row.oneOff && row.splitCount == 0 && !row.linkIsCategory) {
                         { Icon(Icons.Outlined.LooksOne, contentDescription = null, modifier = Modifier.size(16.dp)) }
                     } else {
                         null
                     },
                     modifier = Modifier.semantics {
                         contentDescription = when {
+                            row.linkIsCategory -> "$categoryName, not spending or income"
                             categoryName == null -> "Uncategorised, choose a category"
                             row.oneOff -> "Category $categoryName, just this one, change"
                             else -> "Category $categoryName, change"
@@ -643,7 +647,7 @@ private fun TransactionRow(
                     )
                     if (tx.provisional) StatusPill("Awaiting statement", Icons.Outlined.HourglassEmpty)
                     if (tx.excluded) StatusPill("Excluded", Icons.Outlined.VisibilityOff)
-                    row.linkLabel?.let { StatusPill(it, Icons.AutoMirrored.Outlined.CompareArrows) }
+                    if (!row.linkIsCategory) row.linkLabel?.let { StatusPill(it, Icons.AutoMirrored.Outlined.CompareArrows) }
                     if (tx.isSecret) StatusPill("Hidden", Icons.Outlined.Lock)
                 }
             }

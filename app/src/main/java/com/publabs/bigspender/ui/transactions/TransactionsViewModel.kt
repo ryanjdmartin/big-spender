@@ -91,6 +91,7 @@ class TransactionsViewModel(
                 splitCount = splits[it.id]?.size ?: 0,
                 oneOff = isOneOff(it, taught[it.normalizedMerchant]),
                 linkLabel = it.linkGroupId?.let { id -> linkLabel(linkTypes[id]) },
+                linkIsCategory = takesNoCategory(it.linkGroupId?.let(linkTypes::get)),
             )
         }
     }
@@ -132,8 +133,17 @@ class TransactionsViewModel(
 
     /** The user's pick for [ids] (null clears the category). Reports how far the choice spread. */
     fun categorize(ids: Collection<String>, subcategoryId: String?, teach: Boolean = true) = guarded {
-        val idList = ids.toList()
-        if (idList.isEmpty()) return@guarded
+        // Transfers and card payments in the selection are left alone: the link is their category.
+        val fixed = transactions.getByIds(ids.toList()).filter { row ->
+            val link = row.linkGroupId?.let { container.reconciliation.get(it) }
+            link != null && !link.deleted && link.status.isActive && takesNoCategory(link.type)
+        }.mapTo(HashSet()) { it.id }
+        val idList = ids.filter { it !in fixed }
+        if (idList.isEmpty()) {
+            if (fixed.isNotEmpty()) say("Transfers and card payments take no category")
+            clearSelection()
+            return@guarded
+        }
         if (idList.size == 1) {
             val result = container.categorization.setManualCategory(idList.single(), subcategoryId, teach = teach)
             val others = result?.alsoCategorized?.size ?: 0

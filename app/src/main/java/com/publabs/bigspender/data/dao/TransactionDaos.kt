@@ -33,7 +33,8 @@ private const val FILTER_QUERY = """
     AND (:textPattern IS NULL
         OR t.merchant LIKE :textPattern ESCAPE '\'
         OR t.rawDescription LIKE :textPattern ESCAPE '\'
-        OR IFNULL(t.note, '') LIKE :textPattern ESCAPE '\')
+        OR IFNULL(t.note, '') LIKE :textPattern ESCAPE '\'
+        OR (:amountMin IS NOT NULL AND t.amountCents BETWEEN :amountMin AND :amountMax))
     ORDER BY t.date DESC, t.updatedAt DESC, t.id
     LIMIT :limit
 """
@@ -67,7 +68,10 @@ private const val REPORT_QUERY = """
 
 @Dao
 interface TransactionDao : SyncedDao<Transaction> {
-    /** See `TransactionFilter`; [textPattern] is a ready-made LIKE pattern with `\` as the escape. */
+    /**
+     * See `TransactionFilter`; [textPattern] is a ready-made LIKE pattern with `\` as the escape, and
+     * [amountMin]..[amountMax] the cents the same text means when it reads as an amount (matched as well).
+     */
     @Query(FILTER_QUERY)
     fun observeFiltered(
         fromDate: LocalDate?,
@@ -80,6 +84,8 @@ interface TransactionDao : SyncedDao<Transaction> {
         excluded: Boolean?,
         provisional: Boolean?,
         textPattern: String?,
+        amountMin: Long?,
+        amountMax: Long?,
         limit: Int,
     ): Flow<List<Transaction>>
 
@@ -95,6 +101,8 @@ interface TransactionDao : SyncedDao<Transaction> {
         excluded: Boolean?,
         provisional: Boolean?,
         textPattern: String?,
+        amountMin: Long?,
+        amountMax: Long?,
         limit: Int,
     ): List<Transaction>
 

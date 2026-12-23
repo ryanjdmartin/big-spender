@@ -99,6 +99,8 @@ data class TxRow(
     val oneOff: Boolean = false,
     /** What the row's applied link makes it ("Card payment"); null when it has none. */
     val linkLabel: String? = null,
+    /** The link is what the row is, in place of a category (see [takesNoCategory]). */
+    val linkIsCategory: Boolean = false,
 )
 
 /**
@@ -129,6 +131,13 @@ fun groupByDay(rows: List<TxRow>): List<DayGroup> =
  * recognised from one side alone, before the other account's side has been imported.
  * [type] is null when the link itself is not on this phone (yet).
  */
+/**
+ * A transfer between own accounts or a card payment is neither spending nor income, so the link
+ * stands where the category would and the row cannot be given one. A reimbursement keeps the
+ * category of what it repays.
+ */
+fun takesNoCategory(type: LinkType?): Boolean = type == LinkType.INTERNAL_TRANSFER || type == LinkType.CARD_PAYMENT
+
 fun linkLabel(type: LinkType?): String = when (type) {
     LinkType.INTERNAL_TRANSFER -> "Transfer"
     LinkType.CARD_PAYMENT -> "Card payment"
@@ -137,19 +146,21 @@ fun linkLabel(type: LinkType?): String = when (type) {
 }
 
 /**
- * Ids of the active links whose rows are neither spending nor income in the end. Transfers and card
- * payments always are, as in the reports, even while the other side has not been imported. A
- * reimbursement is when the money back equals the expense exactly; [legs] are the links'
- * transactions, and a reimbursement with a leg missing (not imported, deleted) is not counted.
+ * Ids of the active links whose rows reconcile, so the list can leave them out: every side is
+ * there ([legs] are the links' transactions) and there are at least two. A card payment known from
+ * one side only (recognised from its description, the other account not imported) stays listed,
+ * although the reports already leave it out of the totals. A reimbursement must also give back
+ * exactly what the expense cost.
  */
 fun cancelledOutLinkIds(links: List<ReconciliationLink>, legs: List<Transaction>): Set<String> {
     val byId = legs.filter { !it.deleted }.associateBy { it.id }
     return links.filter { !it.deleted && it.status.isActive }.mapNotNullTo(HashSet()) { link ->
-        if (link.type != LinkType.REIMBURSEMENT) return@mapNotNullTo link.id
         val ids = link.transactionIdList
         val rows = ids.mapNotNull(byId::get)
+        if (rows.size != ids.size || rows.size < 2) return@mapNotNullTo null
+        if (link.type != LinkType.REIMBURSEMENT) return@mapNotNullTo link.id
         val out = rows.filter { it.direction == Direction.EXPENSE }.sumOf { it.amountCents }
         val back = rows.filter { it.direction == Direction.INCOME }.sumOf { it.amountCents }
-        link.id.takeIf { rows.size == ids.size && rows.size >= 2 && out > 0 && out == back }
+        link.id.takeIf { out > 0 && out == back }
     }
 }

@@ -75,4 +75,39 @@ class TransactionsViewModelTest {
             assertEquals(3, t.app.transactions.observeUncategorizedCount().first())
         }
     }
+
+    @Test
+    fun `a card payment shows as its own category and cannot be given one`() = runBlocking<Unit> {
+        val shop = t.put("SHOP ONE", 100, "2026-03-01")
+        val out = t.put("CARD PAYMENT", 5_000, "2026-03-02", account = t.td)
+        val back = t.put("PAYMENT THANK YOU", 5_000, "2026-03-02", direction = Direction.INCOME)
+        t.app.reconciliationService.linkManually(LinkType.CARD_PAYMENT, listOf(out.id, back.id))
+
+        val vm = TransactionsViewModel(t.app, TxFilterState(showCancelledOut = true))
+        withTimeout(10_000) {
+            val shown = vm.state.first { it.count == 3 }.groups.orEmpty().flatMap { it.rows }
+            assertEquals(setOf(out.id, back.id), shown.filter { it.linkIsCategory }.map { it.tx.id }.toSet())
+            vm.categorize(listOf(shop.id, out.id, back.id), t.grocery)
+            vm.state.first { s -> s.groups.orEmpty().flatMap { it.rows }.any { it.tx.subcategoryId == t.grocery } }
+        }
+        assertEquals(t.grocery, t.app.transactions.get(shop.id)!!.subcategoryId)
+        assertEquals(null, t.app.transactions.get(out.id)!!.subcategoryId)
+        assertEquals(null, t.app.transactions.get(back.id)!!.subcategoryId)
+        // A reimbursement keeps the category of what it repays.
+        assertEquals(false, takesNoCategory(LinkType.REIMBURSEMENT))
+    }
+
+    @Test
+    fun `search finds a transaction by its amount`() = runBlocking<Unit> {
+        val a = t.put("SHOP ONE", 4_567, "2026-03-01")
+        val b = t.put("SHOP TWO", 4_500, "2026-03-02")
+        val named = t.put("ROUTE 45 DINER", 1_200, "2026-03-03")
+        t.put("SHOP THREE", 14_567, "2026-03-04")
+        suspend fun found(text: String) =
+            t.app.transactions.query(com.publabs.bigspender.data.model.TransactionFilter(text = text)).map { it.id }.toSet()
+        assertEquals(setOf(a.id), found("45.67"))
+        assertEquals(setOf(a.id), found("$45.67"))
+        assertEquals(setOf(a.id, b.id, named.id), found("45"))
+        assertEquals(setOf(named.id), found("route"))
+    }
 }
