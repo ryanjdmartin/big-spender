@@ -137,4 +137,32 @@ class CategoryEditorTest {
         )
         assertEquals("1 rule files new ones there.", usageText("Treats", SubcategoryUsage(rules = 1)))
     }
+
+    @Test
+    fun `teaching a merchant refiles its automatically categorised rows but not hand-filed ones`() = runBlocking<Unit> {
+        val a = t.put("CORNER CAFE", 500, "2026-03-01")
+        val b = t.put("CORNER CAFE", 600, "2026-03-02")
+        val c = t.put("CORNER CAFE", 700, "2026-03-03")
+        val open = t.put("CORNER CAFE", 800, "2026-03-04")
+        // Taught once: the others follow from the index. One is then filed by hand as a one-off.
+        t.app.categorization.setManualCategory(a.id, t.grocery)
+        assertEquals(CategorySource.INDEX, t.app.transactions.get(b.id)!!.categorySource)
+        t.app.categorization.setManualCategory(c.id, t.treats, teach = false)
+        t.app.transactions.setCategory(open.id, null, CategorySource.NONE)
+
+        // Taught again from a row that already has a category.
+        val result = t.app.categorization.setManualCategory(b.id, t.restaurant)!!
+        assertEquals(setOf(open.id), result.alsoCategorized.map { it.id }.toSet())
+        assertEquals(t.restaurant, t.app.transactions.get(open.id)!!.subcategoryId)
+        assertEquals(t.restaurant, t.app.merchantMappings.lookup(a.normalizedMerchant)!!.subcategoryId)
+        // Filed by hand: both keep what the user chose.
+        assertEquals(t.grocery, t.app.transactions.get(a.id)!!.subcategoryId)
+        assertEquals(t.treats, t.app.transactions.get(c.id)!!.subcategoryId)
+
+        // And the rows the index filed follow the next lesson.
+        val again = t.app.categorization.setManualCategory(a.id, t.dental)!!
+        assertEquals(setOf(open.id), again.alsoCategorized.map { it.id }.toSet())
+        assertEquals(t.dental, t.app.transactions.get(open.id)!!.subcategoryId)
+        assertEquals(t.restaurant, t.app.transactions.get(b.id)!!.subcategoryId)
+    }
 }

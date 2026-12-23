@@ -256,7 +256,8 @@ class CategorizationService(
     /**
      * The user picked a category by hand: stores it as MANUAL, teaches the merchant index, and
      * (with [applyToSameMerchant]) gives the same category, as INDEX, to the other transactions of
-     * that merchant that are still uncategorised. Passing null clears the category and teaches nothing.
+     * that merchant that are uncategorised or were categorised automatically (index, rule, Claude);
+     * ones filed by hand keep their category. Passing null clears the category and teaches nothing.
      * With [teach] false only this transaction changes: a one-off (a gift bought at a shop that is
      * usually for yourself) that must not become what the merchant means. If the merchant had been
      * taught this very category by hand, that lesson is taken back: the index entry is deleted and
@@ -273,7 +274,7 @@ class CategorizationService(
             ?: return null
         if (!teach && subcategoryId != null) unteach(updated.normalizedMerchant, subcategoryId)
         val others = if (subcategoryId != null && applyToSameMerchant && teach) {
-            applyMappingToUncategorized(updated.normalizedMerchant)
+            applyMappingToUncategorized(updated.normalizedMerchant, refileAutomatic = true).filter { it.id != updated.id }
         } else {
             emptyList()
         }
@@ -309,9 +310,11 @@ class CategorizationService(
 
     /**
      * Applies the merchant-index entry for [normalizedMerchant] to that merchant's uncategorised,
-     * unsplit transactions. Returns the transactions it changed.
+     * unsplit transactions. With [refileAutomatic] (the user has just taught the merchant) it also
+     * moves the merchant's transactions that an earlier lesson, a rule or Claude filed elsewhere;
+     * a category chosen by hand or read from a file stays. Returns the transactions it changed.
      */
-    suspend fun applyMappingToUncategorized(normalizedMerchant: String): List<Transaction> {
+    suspend fun applyMappingToUncategorized(normalizedMerchant: String, refileAutomatic: Boolean = false): List<Transaction> {
         if (normalizedMerchant.isBlank()) return emptyList()
         val mapping = merchantMappings.lookup(normalizedMerchant) ?: return emptyList()
         val source = if (mapping.source == MappingSource.MANUAL) CategorySource.INDEX else CategorySource.AI
@@ -321,8 +324,17 @@ class CategorizationService(
             mapping.confidence ?: CategorizationEngine.AI_CONFIDENCE_THRESHOLD
         }
         if (source == CategorySource.AI && confidence < CategorizationEngine.AI_CONFIDENCE_THRESHOLD) return emptyList()
-        val targets = transactions.query(TransactionFilter(uncategorizedOnly = true, limit = Int.MAX_VALUE))
+        val open = transactions.query(TransactionFilter(uncategorizedOnly = true, limit = Int.MAX_VALUE))
             .filter { it.normalizedMerchant == normalizedMerchant }
+        val automatic = if (!refileAutomatic || mapping.source != MappingSource.MANUAL) {
+            emptyList()
+        } else {
+            transactions.query(TransactionFilter(limit = Int.MAX_VALUE)).filter {
+                it.normalizedMerchant == normalizedMerchant && it.subcategoryId != null && it.subcategoryId != mapping.subcategoryId &&
+                    it.categorySource in AUTOMATIC && transactions.getSplits(it.id).isEmpty()
+            }
+        }
+        val targets = open + automatic
         val changed = targets.mapNotNull {
             transactions.setCategory(it.id, mapping.subcategoryId, source, confidence, learn = false)
         }
@@ -366,6 +378,7 @@ class CategorizationService(
         CategorizationRequest(id, rawDescription, normalizedMerchant, direction, accountId)
 
     companion object {
+        private val AUTOMATIC = setOf(CategorySource.INDEX, CategorySource.RULE, CategorySource.AI)
         /** Merchants per Claude request. */
         const val AI_BATCH_SIZE = 40
     }

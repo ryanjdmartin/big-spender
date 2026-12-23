@@ -156,7 +156,7 @@ class TransactionsViewModel(
             var others = 0
             if (subcategoryId != null) {
                 done.map { it.normalizedMerchant }.distinct().forEach {
-                    others += container.categorization.applyMappingToUncategorized(it).size
+                    others += container.categorization.applyMappingToUncategorized(it, refileAutomatic = true).count { o -> o.id !in idList }
                 }
             }
             say(

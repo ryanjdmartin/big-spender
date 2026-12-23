@@ -154,7 +154,7 @@ fun CategoryPickerSheet(
                         Column(Modifier.weight(1f).padding(start = 12.dp)) {
                             Text(if (teach.value) "Teach this merchant" else "Just this one", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                if (teach.value) "Its other and future purchases get the same category."
+                                if (teach.value) "Its other and future purchases get this category, except ones you filed by hand."
                                 else "Only this purchase is filed. If you had taught the merchant this category, that is undone.",
                                 style = MaterialTheme.typography.bodySmall,
                             )
