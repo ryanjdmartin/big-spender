@@ -12,6 +12,9 @@ import com.publabs.bigspender.data.model.BatchStatus
 import com.publabs.bigspender.data.model.ChatRole
 import com.publabs.bigspender.data.model.SourceType
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /* Repositories for the local-only tables. No sync bookkeeping. */
 
@@ -21,8 +24,27 @@ class ImportRepository(
     private val tx: TransactionRunner,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
-    fun observeBatches(): Flow<List<ImportBatch>> = dao.observeBatches()
-    fun observeBatches(status: BatchStatus): Flow<List<ImportBatch>> = dao.observeBatchesByStatus(status)
+    private val preparing = MutableStateFlow<Set<String>>(emptySet())
+
+    /**
+     * Runs [block] (category suggestions, which take a minute for a year of rows) for a batch that
+     * is staged but not ready: until it ends the batch is left out of [observeBatches], so it
+     * cannot be reviewed, added or discarded while the import that made it is still writing to it.
+     */
+    suspend fun <T> whilePreparing(batchId: String, block: suspend () -> T): T {
+        preparing.update { it + batchId }
+        try {
+            return block()
+        } finally {
+            preparing.update { it - batchId }
+        }
+    }
+
+    fun observeBatches(): Flow<List<ImportBatch>> = dao.observeBatches().withoutPreparing()
+    fun observeBatches(status: BatchStatus): Flow<List<ImportBatch>> = dao.observeBatchesByStatus(status).withoutPreparing()
+
+    private fun Flow<List<ImportBatch>>.withoutPreparing() =
+        combine(preparing) { batches, hidden -> if (hidden.isEmpty()) batches else batches.filterNot { it.id in hidden } }
     fun observeBatch(id: String): Flow<ImportBatch?> = dao.observeBatch(id)
     suspend fun getBatch(id: String): ImportBatch? = dao.getBatch(id)
 

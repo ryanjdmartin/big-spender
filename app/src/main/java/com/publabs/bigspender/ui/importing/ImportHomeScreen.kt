@@ -178,6 +178,10 @@ class ImportHomeViewModel(private val container: AppContainer) : ViewModel() {
 
     fun dismissJob(jobId: String) = coordinator.dismiss(jobId)
     fun markOpened(jobId: String) = coordinator.markOpened(jobId)
+
+    /** False once the batch was added or discarded, so a finished job does not reopen a review that is over. */
+    suspend fun isWaitingForReview(batchId: String): Boolean =
+        container.imports.getBatch(batchId)?.let { it.status == BatchStatus.STAGED && it.error == null } == true
     fun messageShown() {
         message.value = null
     }
@@ -217,7 +221,7 @@ fun ImportHomeScreen(
     LaunchedEffect(finished?.id) {
         val done = finished?.state as? ImportJobState.Done ?: return@LaunchedEffect
         vm.markOpened(finished.id)
-        if (done.rowCount > 0) onReview(done.batchId)
+        if (done.rowCount > 0 && vm.isWaitingForReview(done.batchId)) onReview(done.batchId)
     }
     // A CSV file whose columns could not be worked out opens the columns screen once, the same way.
     val unmapped = state.jobs.firstOrNull { it.state is ImportJobState.NeedsColumns }
@@ -269,7 +273,9 @@ fun ImportHomeScreen(
             }
 
             val visibleJobs = state.jobs.filter {
-                (it.state == ImportJobState.Running || it.state is ImportJobState.Failed) && it.retryOfBatchId == null
+                // A retry shows its progress on the failed batch's card while that card is there.
+                (it.state == ImportJobState.Running || it.state is ImportJobState.Failed) &&
+                    (it.retryOfBatchId == null || state.pending.none { b -> b.id == it.retryOfBatchId })
             }
             items(visibleJobs, key = { "job-" + it.id }) { job ->
                 JobCard(job, onDismiss = { vm.dismissJob(job.id) })

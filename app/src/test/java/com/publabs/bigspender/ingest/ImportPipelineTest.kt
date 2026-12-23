@@ -669,4 +669,19 @@ class ImportPipelineTest {
         assertEquals(listOf(StagedMatchKind.NEW), kinds(waiting))
         assertTrue(t.app.imports.getStaged(waiting).single().include)
     }
+
+    @Test
+    fun `a batch still getting its suggestions is not listed for review`() = runBlocking<Unit> {
+        val batch = t.app.importPipeline.stage(listOf(t.candidate("CORNER CAFE", 450, "2026-03-05")), SourceType.CSV, "csv")
+        val imports = t.app.imports
+        assertEquals(listOf(batch), imports.observeBatches(BatchStatus.STAGED).first().map { it.id })
+        imports.whilePreparing(batch) {
+            assertEquals(emptyList<String>(), imports.observeBatches(BatchStatus.STAGED).first().map { it.id })
+            assertEquals(emptyList<String>(), imports.observeBatches().first().map { it.id })
+        }
+        assertEquals(listOf(batch), imports.observeBatches().first().map { it.id })
+        // Listed again when the suggestions fail, too.
+        runCatching { imports.whilePreparing(batch) { error("no network") } }
+        assertEquals(listOf(batch), imports.observeBatches().first().map { it.id })
+    }
 }
