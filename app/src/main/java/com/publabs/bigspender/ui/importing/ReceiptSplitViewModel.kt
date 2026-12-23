@@ -193,7 +193,7 @@ class ReceiptSplitViewModel(private val container: AppContainer, private val tra
             val (from, to) = ReceiptMatcher.searchWindow(date, today)
             return container.transactions.query(
                 TransactionFilter(from = from, to = to, direction = Direction.EXPENSE, limit = Int.MAX_VALUE),
-            )
+            ).filter { !it.isSecret }
         }
         val dated = ReceiptMatcher.rank(receipt.totalCents, receipt.date, receipt.merchant, load(receipt.date))
         if (dated.isNotEmpty() || receipt.date == null) return dated

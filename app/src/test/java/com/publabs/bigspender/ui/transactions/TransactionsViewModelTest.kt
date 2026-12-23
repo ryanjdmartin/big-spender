@@ -110,4 +110,20 @@ class TransactionsViewModelTest {
         assertEquals(setOf(a.id, b.id, named.id), found("45"))
         assertEquals(setOf(named.id), found("route"))
     }
+
+    @Test
+    fun `a hidden row is out of the list, the totals and what needs a category`() = runBlocking<Unit> {
+        val shop = t.put("SHOP ONE", 100, "2026-03-01")
+        val gift = t.put("GIFT SHOP", 9_900, "2026-03-02")
+        t.app.transactions.markSecret(gift.id, "me")
+
+        val vm = TransactionsViewModel(t.app)
+        withTimeout(10_000) { assertEquals(setOf(shop.id), vm.state.first { it.count == 1 }.shownIds) }
+        assertEquals(1, t.app.transactions.observeUncategorizedCount().first())
+        val march = com.publabs.bigspender.domain.report.DateRange.ofMonths(java.time.YearMonth.of(2026, 3), java.time.YearMonth.of(2026, 3))
+        assertEquals(100L, t.app.reports.load(march).summary().expenseCents)
+        // Revealed, it counts again.
+        t.app.transactions.reveal(gift.id)
+        assertEquals(10_000L, t.app.reports.load(march).summary().expenseCents)
+    }
 }

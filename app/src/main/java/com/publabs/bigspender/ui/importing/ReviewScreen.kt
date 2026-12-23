@@ -422,7 +422,7 @@ private fun ReviewList(
 }
 
 private fun describe(t: Transaction): String =
-    "${t.merchant.ifBlank { t.rawDescription }}, ${formatCents(t.amountCents)} on ${formatDate(t.date)}"
+    if (t.isSecret) "a hidden transaction" else "${t.merchant.ifBlank { t.rawDescription }}, ${formatCents(t.amountCents)} on ${formatDate(t.date)}"
 
 @Composable
 private fun ReviewRowCard(

@@ -84,7 +84,7 @@ class OverviewViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    private val provisionalCount = transactions.observe(TransactionFilter(provisional = true)).map { it.size }
+    private val provisionalCount = transactions.observe(TransactionFilter(provisional = true)).map { rows -> rows.count { !it.isSecret } }
 
     val state: StateFlow<OverviewState> = combine(
         period, report, transactions.observeUncategorizedCount(), provisionalCount,

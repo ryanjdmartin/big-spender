@@ -134,6 +134,8 @@ class InboxViewModel(private val container: AppContainer) : ViewModel() {
         val shown = suggested + resolved.sortedByDescending { it.resolvedAt ?: it.createdAt }.take(LOG_SHOWN)
         val byId = container.transactions.getByIds(shown.flatMap { it.transactionIdList }).associateBy { it.id }
         shown.map { link -> LinkCard(link, link.transactionIdList.mapNotNull(byId::get).filter { !it.deleted }) }
+            // A link with a hidden row would show it; it is listed once the row is revealed.
+            .filter { card -> card.members.none { it.isSecret } }
     }
 
     val state: StateFlow<InboxState> = combine(

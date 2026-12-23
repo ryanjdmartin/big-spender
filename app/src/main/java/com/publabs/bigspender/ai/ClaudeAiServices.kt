@@ -82,7 +82,8 @@ internal class RepositorySpendingData(private val container: AppContainer) : Spe
     override suspend fun accounts(): List<AccountInfo> = container.accounts.getAll().map { AccountInfo(it.id, it.name) }
 
     override suspend fun search(text: String?, from: LocalDate?, to: LocalDate?, limit: Int): List<TransactionHit> =
-        container.transactions.query(TransactionFilter(from = from, to = to, text = text, limit = limit)).map { t ->
+        // Hidden rows are not shown to the assistant, like the totals it reports.
+        container.transactions.query(TransactionFilter(from = from, to = to, text = text, limit = limit)).filter { !it.isSecret }.map { t ->
             TransactionHit(
                 date = t.date,
                 merchant = t.merchant,

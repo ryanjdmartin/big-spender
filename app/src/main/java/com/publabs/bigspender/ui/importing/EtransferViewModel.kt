@@ -120,7 +120,7 @@ class EtransferViewModel(private val container: AppContainer) : ViewModel() {
         }
         val from = result.entries.minOf { it.date }.minusDays(EtransferMatcher.WINDOW_DAYS)
         val to = result.entries.maxOf { it.date }.plusDays(EtransferMatcher.WINDOW_DAYS)
-        val rows = container.transactions.query(TransactionFilter(from = from, to = to, limit = 5000))
+        val rows = container.transactions.query(TransactionFilter(from = from, to = to, limit = 5000)).filter { !it.isSecret }
         val matches = EtransferMatcher.match(result.entries, rows)
             .sortedWith(compareByDescending<EtransferMatch> { it.entry.date }.thenBy { it.entry.person })
         val chosen = matches.indices.filter { i -> matches[i].let { it.transaction != null && !it.uncertain && !it.alreadyLabelled } }.toSet()

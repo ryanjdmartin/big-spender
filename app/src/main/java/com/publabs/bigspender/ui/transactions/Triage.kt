@@ -131,7 +131,8 @@ class TriageViewModel(private val container: AppContainer) : ViewModel() {
     private val groups = combine(
         container.transactions.observe(TransactionFilter(uncategorizedOnly = true, excluded = false, limit = 5000)),
         container.reconciliation.observeAll(),
-    ) { rows, links ->
+    ) { allRows, links ->
+        val rows = allRows.filter { !it.isSecret }
         // Transfers and card payments are not spending, so they need no category.
         val moved = links.filter { it.status.isActive && it.type != LinkType.REIMBURSEMENT }.mapTo(HashSet()) { it.id }
         triageGroups(rows.filter { it.linkGroupId !in moved })
