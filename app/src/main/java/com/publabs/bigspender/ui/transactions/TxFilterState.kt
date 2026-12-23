@@ -97,6 +97,8 @@ data class TxRow(
     val splitCount: Int,
     /** Filed by hand as an exception: the merchant is not taught this category. */
     val oneOff: Boolean = false,
+    /** What the row's applied link makes it ("Card payment"); null when it has none. */
+    val linkLabel: String? = null,
 )
 
 /**
@@ -121,6 +123,18 @@ fun groupByDay(rows: List<TxRow>): List<DayGroup> =
                 .sumOf { if (it.tx.direction == Direction.INCOME) it.tx.amountCents else -it.tx.amountCents }
             DayGroup(date, net, members)
         }
+
+/**
+ * The pill of a row in an applied link. It names what the row is, not "linked": a card payment is
+ * recognised from one side alone, before the other account's side has been imported.
+ * [type] is null when the link itself is not on this phone (yet).
+ */
+fun linkLabel(type: LinkType?): String = when (type) {
+    LinkType.INTERNAL_TRANSFER -> "Transfer"
+    LinkType.CARD_PAYMENT -> "Card payment"
+    LinkType.REIMBURSEMENT -> "Reimbursement"
+    null -> "Linked"
+}
 
 /**
  * Ids of the active links whose rows are neither spending nor income in the end. Transfers and card

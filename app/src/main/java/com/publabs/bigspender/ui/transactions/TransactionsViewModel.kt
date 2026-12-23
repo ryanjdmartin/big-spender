@@ -56,10 +56,15 @@ class TransactionsViewModel(
     private val _messages = Channel<String>(Channel.BUFFERED)
     val messages: Flow<String> = _messages.receiveAsFlow()
 
-    /** Links whose two sides cancel out; their rows are hidden unless the filter asks for them. */
-    private val cancelledOut: Flow<Set<String>> = container.reconciliation.observeAll().mapLatest { links ->
+    /** [cancelled]: links whose rows cancel out, left out of the list unless the filter asks for them. */
+    private data class LinkFacts(val types: Map<String, LinkType>, val cancelled: Set<String>)
+
+    private val linkFacts: Flow<LinkFacts> = container.reconciliation.observeAll().mapLatest { links ->
         val active = links.filter { !it.deleted && it.status.isActive }
-        cancelledOutLinkIds(active, transactions.getByIds(active.flatMap { it.transactionIdList }.distinct()))
+        LinkFacts(
+            types = active.associate { it.id to it.type },
+            cancelled = cancelledOutLinkIds(active, transactions.getByIds(active.flatMap { it.transactionIdList }.distinct())),
+        )
     }.distinctUntilChanged()
 
     private val rows: Flow<List<TxRow>> = combine(
@@ -69,14 +74,14 @@ class TransactionsViewModel(
             .debounce(150)
             .distinctUntilChanged()
             .flatMapLatest { (query, secret, showCancelledOut) ->
-                combine(transactions.observe(query), cancelledOut) { all, cancelled -> all to cancelled }.mapLatest { (all, cancelled) ->
-                    val list = all.filter { secret.keeps(it.isSecret) && (showCancelledOut || it.linkGroupId !in cancelled) }
-                    list to container.transactionSplits.getForTransactions(list.map { it.id })
+                combine(transactions.observe(query), linkFacts) { all, links -> all to links }.mapLatest { (all, links) ->
+                    val list = all.filter { secret.keeps(it.isSecret) && (showCancelledOut || it.linkGroupId !in links.cancelled) }
+                    Triple(list, container.transactionSplits.getForTransactions(list.map { it.id }), links.types)
                 }
             },
         container.accounts.observeAll(includeArchived = true),
         container.merchantMappings.observeAll(),
-    ) { (list, splits), accounts, mappings ->
+    ) { (list, splits, linkTypes), accounts, mappings ->
         val names = accounts.associate { it.id to it.name }
         val taught = mappings.filter { !it.deleted }.associate { it.normalizedMerchant to it.subcategoryId }
         list.map {
@@ -85,6 +90,7 @@ class TransactionsViewModel(
                 accountName = names[it.accountId] ?: "Unknown account",
                 splitCount = splits[it.id]?.size ?: 0,
                 oneOff = isOneOff(it, taught[it.normalizedMerchant]),
+                linkLabel = it.linkGroupId?.let { id -> linkLabel(linkTypes[id]) },
             )
         }
     }

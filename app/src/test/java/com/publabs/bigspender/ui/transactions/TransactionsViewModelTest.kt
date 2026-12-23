@@ -63,10 +63,11 @@ class TransactionsViewModelTest {
 
         val vm = TransactionsViewModel(t.app)
         withTimeout(10_000) {
-            assertEquals(setOf(shop.id), vm.state.first { it.groups != null }.shownIds)
+            assertEquals(setOf(shop.id), vm.state.first { it.count == 1 }.shownIds)
             assertEquals(1, t.app.transactions.observeUncategorizedCount().first())
             vm.setFilter { it.copy(showCancelledOut = true) }
-            vm.state.first { it.count == 3 }
+            val shown = vm.state.first { it.count == 3 }.groups.orEmpty().flatMap { it.rows }
+            assertEquals(listOf(null, "Card payment", "Card payment"), shown.sortedBy { it.tx.amountCents }.map { it.linkLabel })
             vm.setFilter { it.cleared() }
             vm.state.first { it.count == 1 }
             t.app.reconciliationService.undo(link.id)

@@ -136,7 +136,7 @@ fun TransactionDetailScreen(
             )
             else -> Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState())) {
                 if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                Header(tx, state.account?.name)
+                Header(tx, state.account?.name, state.link?.link?.type)
                 HorizontalDivider()
                 CategorySection(tx, state, onPick = { pickCategory = true }, onSplit = { editingSplit = true }, onReceipt = onReceipt)
                 HorizontalDivider()
@@ -238,7 +238,7 @@ fun TransactionDetailScreen(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Header(tx: Transaction, accountName: String?) {
+private fun Header(tx: Transaction, accountName: String?, linkType: LinkType?) {
     Column(Modifier.padding(16.dp)) {
         Text(tx.merchant.ifBlank { tx.rawDescription }.ifBlank { "No description" }, style = MaterialTheme.typography.titleLarge)
         Text(
@@ -254,7 +254,7 @@ private fun Header(tx: Transaction, accountName: String?) {
         FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (tx.provisional) StatusPill("Awaiting statement", Icons.Outlined.HourglassEmpty)
             if (tx.excluded) StatusPill("Excluded from totals", Icons.Outlined.VisibilityOff)
-            if (tx.linkGroupId != null) StatusPill("Linked", Icons.AutoMirrored.Outlined.CompareArrows)
+            if (tx.linkGroupId != null) StatusPill(linkLabel(linkType), Icons.AutoMirrored.Outlined.CompareArrows)
             if (tx.isSecret) StatusPill("Hidden", Icons.Outlined.Lock)
         }
         if (!tx.note.isNullOrBlank()) {
@@ -390,7 +390,9 @@ private fun SecretSection(tx: Transaction, currentUid: String?, onMark: () -> Un
 private fun LinkSection(info: LinkInfo, state: DetailState, onOpenOther: (String) -> Unit, onUndo: () -> Unit) {
     val accountNames = state.accounts.associate { it.id to it.name }
     Column(Modifier.padding(16.dp)) {
-        SectionTitle("Linked")
+        // With the other side missing nothing is linked yet: the row was recognised on its own.
+        val alone = info.others.isEmpty()
+        SectionTitle(if (alone) linkLabel(info.link.type) else "Linked")
         Text(
             when (info.link.type) {
                 LinkType.INTERNAL_TRANSFER -> "Transfer between your accounts: not counted as spending or income."
@@ -399,15 +401,19 @@ private fun LinkSection(info: LinkInfo, state: DetailState, onOpenOther: (String
             },
             style = MaterialTheme.typography.bodyMedium,
         )
-        val how = if (info.link.status == LinkStatus.AUTO_APPLIED) "Linked automatically" else "Confirmed by hand"
+        val how = when {
+            info.link.status != LinkStatus.AUTO_APPLIED -> "Confirmed by hand"
+            alone -> "Recognised from its description"
+            else -> "Linked automatically"
+        }
         Text(
             if (info.link.reason.isBlank()) how else "$how · ${info.link.reason}",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        if (info.others.isEmpty()) {
+        if (alone) {
             Text(
-                "The other side has not been imported yet.",
+                "The other side has not been imported yet. It will be linked when it is.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp),
@@ -429,7 +435,7 @@ private fun LinkSection(info: LinkInfo, state: DetailState, onOpenOther: (String
                 Text((if (other.direction == Direction.INCOME) "+" else "") + formatCents(other.amountCents), style = MaterialTheme.typography.bodyMedium)
             }
         }
-        OutlinedButton(onClick = onUndo, modifier = Modifier.padding(top = 4.dp)) { Text("Undo this link") }
+        OutlinedButton(onClick = onUndo, modifier = Modifier.padding(top = 4.dp)) { Text(if (alone) "Not a ${linkLabel(info.link.type).lowercase()}" else "Undo this link") }
     }
 }
 

@@ -643,7 +643,7 @@ private fun TransactionRow(
                     )
                     if (tx.provisional) StatusPill("Awaiting statement", Icons.Outlined.HourglassEmpty)
                     if (tx.excluded) StatusPill("Excluded", Icons.Outlined.VisibilityOff)
-                    if (tx.linkGroupId != null) StatusPill("Linked", Icons.AutoMirrored.Outlined.CompareArrows)
+                    row.linkLabel?.let { StatusPill(it, Icons.AutoMirrored.Outlined.CompareArrows) }
                     if (tx.isSecret) StatusPill("Hidden", Icons.Outlined.Lock)
                 }
             }

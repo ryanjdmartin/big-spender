@@ -9,6 +9,7 @@ import com.publabs.bigspender.data.model.LinkType
 import com.publabs.bigspender.domain.categorize.MerchantNormalizer
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -110,6 +111,32 @@ class DetectorsTest {
             context = context(singleLeg = setOf("pay")),
         ).single()
         assertEquals(listOf("pay", "credit"), upgraded.transactionIds)
+    }
+
+    @Test
+    fun `a card credit named only after the paying bank is a payment, not income or a refund`() {
+        // CIBC's export shows a payment as the bank it came from, with no "payment" wording.
+        val alone = detect(inn("credit", "TD CANADA TRUST TORONTO", 377_108, "2026-11-26", "visa")).single()
+        assertEquals(LinkType.CARD_PAYMENT, alone.type)
+        assertEquals(listOf("credit"), alone.transactionIds)
+        assertTrue(alone.confidence >= config.autoApplyThreshold)
+
+        // It pairs with the bank side whatever that side is called.
+        val pair = detect(
+            out("pay", "CIBC VISA", 377_108, "2026-11-25", "td"),
+            inn("credit", "TD CANADA TRUST TORONTO", 377_108, "2026-11-26", "visa"),
+        ).single()
+        assertEquals(setOf("pay", "credit"), pair.transactionIds.toSet())
+        val plain = detect(
+            out("pay", "SEND MONEY 8842", 377_108, "2026-11-25", "td"),
+            inn("credit", "TD CANADA TRUST TORONTO", 377_108, "2026-11-26", "visa"),
+        ).single { it.type == LinkType.CARD_PAYMENT }
+        assertEquals(setOf("pay", "credit"), plain.transactionIds.toSet())
+
+        // A shop's refund and the card's cashback are not payments.
+        assertFalse(CardPaymentDetector.isCardSidePayment("THE HOME DEPOT #7142 GUELPH, ON"))
+        assertFalse(CardPaymentDetector.isCardSidePayment("CASHBACK/REMISE EN ARGENT"))
+        assertFalse(CardPaymentDetector.isCardSidePayment("CIBC Dividend Visa Card, 1234 SOME GAS BAR"))
     }
 
     @Test

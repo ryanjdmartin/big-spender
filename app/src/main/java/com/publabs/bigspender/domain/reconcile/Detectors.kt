@@ -130,6 +130,15 @@ object CardPaymentDetector : ReconciliationDetector {
     /** Descriptors of debit purchases, which mention card networks without being card payments. */
     private val PURCHASE_WORDS = Regex("\\b(VISA DEBIT|DEBIT CARD|POS|PURCHASE|INTERAC|ATM|WITHDRAWAL|RETAIL)\\b")
     private val CARD_SIDE_PAYMENT = Regex("\\bPAYMENT\\b|\\bPAIEMENT\\b|\\bPYMT\\b|\\bPMT\\b|THANK YOU|\\bMERCI\\b")
+    /**
+     * A card statement can name a payment by the bank it came from and nothing else (CIBC shows
+     * "TD CANADA TRUST TORONTO"). Only ever checked against credits on a card, and only the start
+     * of the descriptor with the bank's full name counts: an alert or a shop can mention "CIBC".
+     */
+    private val PAYING_BANK = Regex(
+        "^\\W*((TD )?CANADA TRUST|TD BANK|(RBC )?ROYAL BANK|(BMO )?BANK OF MONTREAL|SCOTIABANK|BANK OF NOVA SCOTIA|" +
+            "TANGERINE|SIMPLII|DESJARDINS|NATIONAL BANK|BANQUE NATIONALE|EQ BANK)\\b",
+    )
     private val BILL_PAY_WORDS = Regex("\\b(BILL PAY(MENT)?|PAYMENT|PYMT|PMT|PAY|TRANSFER|TFR|XFER)\\b")
 
     /** Reads a bank-account descriptor such as "BMO MC Z7J2Q5" or "CIBC CARD PRODUCTS"; null when it names no card. */
@@ -152,8 +161,12 @@ object CardPaymentDetector : ReconciliationDetector {
         return CardDescriptor(institution, other, network)
     }
 
-    /** True for the credit that a payment leaves on the card's own statement ("PAYMENT THANK YOU"). */
-    fun isCardSidePayment(rawDescription: String): Boolean = CARD_SIDE_PAYMENT.containsMatchIn(rawDescription.uppercase())
+    /**
+     * True for the credit that a payment leaves on the card's own statement: "PAYMENT THANK YOU", or
+     * just the name of the bank that paid. Only meaningful for a credit on a card.
+     */
+    fun isCardSidePayment(rawDescription: String): Boolean =
+        rawDescription.uppercase().let { CARD_SIDE_PAYMENT.containsMatchIn(it) || PAYING_BANK.containsMatchIn(it) }
 
     private fun isBank(account: Account?) = account?.type == AccountType.CHEQUING || account?.type == AccountType.SAVINGS
     private fun isCard(account: Account?) = account?.type == AccountType.CREDIT_CARD
