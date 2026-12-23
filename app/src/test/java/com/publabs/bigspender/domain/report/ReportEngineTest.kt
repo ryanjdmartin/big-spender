@@ -40,13 +40,14 @@ class ReportEngineTest {
         merchant: String = "Shop",
         account: String = "visa",
         excluded: Boolean = false,
+        secretOwner: String? = null,
         provisional: Boolean = false,
         link: String? = null,
         linkType: LinkType? = null,
     ) = ReportRow(
         transactionId = id, splitId = split, date = LocalDate.parse(date), accountId = account, direction = direction,
         amountCents = cents, transactionAmountCents = total, subcategoryId = sub, categoryId = sub?.let(categoryOf::get),
-        merchant = merchant, excluded = excluded, provisional = provisional, secretOwnerUid = null,
+        merchant = merchant, excluded = excluded, provisional = provisional, secretOwnerUid = secretOwner,
         linkGroupId = link, linkType = linkType, linkStatus = linkType?.let { LinkStatus.CONFIRMED },
     )
 
@@ -69,6 +70,13 @@ class ReportEngineTest {
         val data = build(listOf(row(4_000, "2026-03-02", "grocery"), row(1_500, "2026-03-05"), income(300_000, "2026-03-15")))
         assertEquals(Summary(incomeCents = 300_000, expenseCents = 5_500), data.summary())
         assertEquals(294_500, data.summary().netCents)
+    }
+
+    @Test
+    fun `hidden rows are out of the totals until they are revealed`() {
+        val rows = listOf(row(1_000, "2026-03-01", "grocery"), row(7_500, "2026-03-02", "grocery", secretOwner = "me"))
+        assertEquals(1_000L, build(rows).summary().expenseCents)
+        assertEquals(8_500L, build(rows, q1, ReportOptions(includeSecret = true)).summary().expenseCents)
     }
 
     @Test

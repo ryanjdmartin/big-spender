@@ -64,6 +64,8 @@ data class ReportOptions(
     val includeProvisional: Boolean = true,
     /** Count rows the household excluded from totals (off by default: excluded means out). */
     val includeExcluded: Boolean = false,
+    /** Count this user's hidden (secret) rows. Off by default, so both phones show the same totals until the reveal. */
+    val includeSecret: Boolean = false,
     /** Restrict to these accounts; null = all. */
     val accountIds: Set<String>? = null,
 )
@@ -118,8 +120,9 @@ class ReportCatalog(subcategories: Collection<SubcategoryInfo>) {
  * screen, chat tools) should go through [build] and the functions on [ReportData].
  *
  * Rules, applied in this order:
- *  1. Rows with `excluded` are out (unless [ReportOptions.includeExcluded]); provisional rows are
- *     in (unless [ReportOptions.includeProvisional] is false).
+ *  1. Rows with `excluded` are out (unless [ReportOptions.includeExcluded]), and so are hidden
+ *     (secret) rows (unless [ReportOptions.includeSecret]); provisional rows are in (unless
+ *     [ReportOptions.includeProvisional] is false).
  *  2. Rows of an active INTERNAL_TRANSFER or CARD_PAYMENT link are out: neither spending nor income.
  *  3. Active REIMBURSEMENT links are netted per link: the INCOME legs' total is subtracted from the
  *     EXPENSE legs (spread over them, and over their splits, in proportion to their amounts) and is
@@ -161,7 +164,9 @@ object ReportEngine {
         // Reimbursement groups with an expense leg that rule 1 left out.
         val hiddenExpenseGroups = HashSet<String>()
         for (row in rows) {
-            if ((row.excluded && !options.includeExcluded) || (row.provisional && !options.includeProvisional)) {
+            if ((row.excluded && !options.includeExcluded) || (row.provisional && !options.includeProvisional) ||
+                (row.secretOwnerUid != null && !options.includeSecret)
+            ) {
                 if (row.linkType == LinkType.REIMBURSEMENT && row.direction == Direction.EXPENSE) {
                     row.linkGroupId?.let(hiddenExpenseGroups::add)
                 }
