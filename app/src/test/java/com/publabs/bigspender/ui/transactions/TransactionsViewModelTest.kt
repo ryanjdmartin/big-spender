@@ -1,5 +1,7 @@
 package com.publabs.bigspender.ui.transactions
 
+import com.publabs.bigspender.data.model.Direction
+import com.publabs.bigspender.data.model.LinkType
 import com.publabs.bigspender.testutil.TestApp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -16,11 +18,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** "Select all" picks the rows the filters list, and only those. All transactions are invented. */
+/** What the list shows, and what "Select all" picks from it. All transactions are invented. */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = android.app.Application::class)
-class SelectAllTest {
+class TransactionsViewModelTest {
 
     private lateinit var t: TestApp
 
@@ -49,6 +51,27 @@ class SelectAllTest {
             vm.selectAllShown()
             val state = vm.state.first { it.selection.isNotEmpty() }
             assertEquals(visa.map { it.id }.toSet(), state.selection)
+        }
+    }
+
+    @Test
+    fun `a linked card payment is not listed or counted as uncategorised until its link is undone`() = runBlocking<Unit> {
+        val shop = t.put("SHOP ONE", 100, "2026-03-01")
+        val out = t.put("CARD PAYMENT", 5_000, "2026-03-02", account = t.td)
+        val back = t.put("PAYMENT THANK YOU", 5_000, "2026-03-02", direction = Direction.INCOME)
+        val link = t.app.reconciliationService.linkManually(LinkType.CARD_PAYMENT, listOf(out.id, back.id))
+
+        val vm = TransactionsViewModel(t.app)
+        withTimeout(10_000) {
+            assertEquals(setOf(shop.id), vm.state.first { it.groups != null }.shownIds)
+            assertEquals(1, t.app.transactions.observeUncategorizedCount().first())
+            vm.setFilter { it.copy(showCancelledOut = true) }
+            vm.state.first { it.count == 3 }
+            vm.setFilter { it.cleared() }
+            vm.state.first { it.count == 1 }
+            t.app.reconciliationService.undo(link.id)
+            vm.state.first { it.count == 3 }
+            assertEquals(3, t.app.transactions.observeUncategorizedCount().first())
         }
     }
 }

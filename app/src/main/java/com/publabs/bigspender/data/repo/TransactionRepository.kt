@@ -85,7 +85,7 @@ class TransactionRepository(
 
     fun observeCount(): Flow<Int> = dao.observeCount()
 
-    /** Not excluded, no subcategory, no splits. Drives the inbox badge. */
+    /** Not excluded, no subcategory, no splits, not a linked transfer or card payment. Drives the inbox badge. */
     fun observeUncategorizedCount(): Flow<Int> = dao.observeUncategorizedCount()
 
     suspend fun earliestDate(): LocalDate? = dao.earliestDate()

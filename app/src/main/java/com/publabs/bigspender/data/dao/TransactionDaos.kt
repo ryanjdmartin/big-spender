@@ -152,7 +152,10 @@ interface TransactionDao : SyncedDao<Transaction> {
 
     @Query(
         "SELECT COUNT(*) FROM transactions t WHERE t.deleted = 0 AND t.excluded = 0 AND t.subcategoryId IS NULL " +
-            "AND t.id NOT IN (SELECT s.transactionId FROM transaction_splits s WHERE s.deleted = 0)",
+            "AND t.id NOT IN (SELECT s.transactionId FROM transaction_splits s WHERE s.deleted = 0) " +
+            // Transfers and card payments are not spending, so they need no category.
+            "AND (t.linkGroupId IS NULL OR t.linkGroupId NOT IN (SELECT l.id FROM reconciliation_links l WHERE l.deleted = 0 " +
+            "AND l.status IN ('AUTO_APPLIED', 'CONFIRMED') AND l.type IN ('INTERNAL_TRANSFER', 'CARD_PAYMENT')))",
     )
     fun observeUncategorizedCount(): Flow<Int>
 

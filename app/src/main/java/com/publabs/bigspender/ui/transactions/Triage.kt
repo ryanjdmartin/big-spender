@@ -46,6 +46,7 @@ import com.publabs.bigspender.data.entity.Transaction
 import com.publabs.bigspender.data.model.CategoryKind
 import com.publabs.bigspender.data.model.CategorySource
 import com.publabs.bigspender.data.model.Direction
+import com.publabs.bigspender.data.model.LinkType
 import com.publabs.bigspender.data.model.TransactionFilter
 import com.publabs.bigspender.domain.categorize.AiSuggestion
 import com.publabs.bigspender.domain.categorize.CategorizeAllResult
@@ -127,9 +128,14 @@ class TriageViewModel(private val container: AppContainer) : ViewModel() {
     private val _messages = Channel<String>(Channel.BUFFERED)
     val messages: Flow<String> = _messages.receiveAsFlow()
 
-    private val groups = container.transactions
-        .observe(TransactionFilter(uncategorizedOnly = true, excluded = false, limit = 5000))
-        .map(::triageGroups)
+    private val groups = combine(
+        container.transactions.observe(TransactionFilter(uncategorizedOnly = true, excluded = false, limit = 5000)),
+        container.reconciliation.observeAll(),
+    ) { rows, links ->
+        // Transfers and card payments are not spending, so they need no category.
+        val moved = links.filter { it.status.isActive && it.type != LinkType.REIMBURSEMENT }.mapTo(HashSet()) { it.id }
+        triageGroups(rows.filter { it.linkGroupId !in moved })
+    }
         .flowOn(Dispatchers.Default)
 
     val state: StateFlow<TriageState> = combine(

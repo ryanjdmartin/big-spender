@@ -479,7 +479,7 @@ private fun HiddenItemsChip(filter: TxFilterState, setFilter: ((TxFilterState) -
         FilterChip(
             selected = changed.isNotEmpty(),
             onClick = { open = true },
-            label = { Text(if (changed.size > 1) "Hidden items: ${changed.size}" else changed.singleOrNull() ?: "Hidden items", maxLines = 1) },
+            label = { Text(if (changed.size > 1) "Not listed: ${changed.size} changed" else changed.singleOrNull() ?: "Not listed", maxLines = 1) },
             trailingIcon = { Icon(Icons.Outlined.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp)) },
         )
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -496,7 +496,7 @@ private fun HiddenItemsChip(filter: TxFilterState, setFilter: ((TxFilterState) -
                 onSelect = { choice -> setFilter { it.copy(showCancelledOut = choice) } },
             )
             HiddenItemChoice(
-                title = "Secret",
+                title = "Hidden",
                 options = listOf("Hide" to SecretFilter.HIDE, "Show" to SecretFilter.SHOW, "Only" to SecretFilter.ONLY),
                 selected = filter.secret,
                 onSelect = { choice -> setFilter { it.copy(secret = choice) } },
@@ -644,7 +644,7 @@ private fun TransactionRow(
                     if (tx.provisional) StatusPill("Awaiting statement", Icons.Outlined.HourglassEmpty)
                     if (tx.excluded) StatusPill("Excluded", Icons.Outlined.VisibilityOff)
                     if (tx.linkGroupId != null) StatusPill("Linked", Icons.AutoMirrored.Outlined.CompareArrows)
-                    if (tx.isSecret) StatusPill("Secret", Icons.Outlined.Lock)
+                    if (tx.isSecret) StatusPill("Hidden", Icons.Outlined.Lock)
                 }
             }
         }

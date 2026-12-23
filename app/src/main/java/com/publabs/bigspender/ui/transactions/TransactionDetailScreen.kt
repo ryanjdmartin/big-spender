@@ -184,7 +184,7 @@ fun TransactionDetailScreen(
         var revealDate by remember { mutableStateOf<LocalDate?>(tx?.secretRevealDate) }
         AlertDialog(
             onDismissRequest = { secretDialog = false },
-            title = { Text("Secret gift") },
+            title = { Text("Hide from your partner") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("It disappears from your partner's phone and their totals until you reveal it.")
@@ -195,7 +195,7 @@ fun TransactionDetailScreen(
                 TextButton(onClick = {
                     secretDialog = false
                     viewModel.markSecret(revealDate)
-                }) { Text(if (tx?.isSecret == true) "Save" else "Make secret") }
+                }) { Text(if (tx?.isSecret == true) "Save" else "Hide") }
             },
             dismissButton = { TextButton(onClick = { secretDialog = false }) { Text("Cancel") } },
         )
@@ -255,7 +255,7 @@ private fun Header(tx: Transaction, accountName: String?) {
             if (tx.provisional) StatusPill("Awaiting statement", Icons.Outlined.HourglassEmpty)
             if (tx.excluded) StatusPill("Excluded from totals", Icons.Outlined.VisibilityOff)
             if (tx.linkGroupId != null) StatusPill("Linked", Icons.AutoMirrored.Outlined.CompareArrows)
-            if (tx.isSecret) StatusPill("Secret gift", Icons.Outlined.Lock)
+            if (tx.isSecret) StatusPill("Hidden", Icons.Outlined.Lock)
         }
         if (!tx.note.isNullOrBlank()) {
             Text(tx.note, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp))
@@ -354,9 +354,9 @@ private fun TotalsSection(tx: Transaction, viewModel: TransactionDetailViewModel
 @Composable
 private fun SecretSection(tx: Transaction, currentUid: String?, onMark: () -> Unit, onReveal: () -> Unit) {
     Column(Modifier.padding(16.dp)) {
-        SectionTitle("Secret gift")
+        SectionTitle("Hidden")
         Text(
-            "A secret gift disappears from your partner's phone and their totals until you reveal it.",
+            "For surprises like gifts: a hidden transaction disappears from your partner's phone and their totals until you reveal it.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -364,11 +364,11 @@ private fun SecretSection(tx: Transaction, currentUid: String?, onMark: () -> Un
             !tx.isSecret -> OutlinedButton(onClick = onMark, modifier = Modifier.padding(top = 8.dp)) {
                 Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Mark as secret gift")
+                Text("Hide from your partner")
             }
             tx.secretOwnerUid == currentUid -> {
                 Text(
-                    tx.secretRevealDate?.let { "Secret until ${formatDate(it)}" } ?: "Secret until you reveal it",
+                    tx.secretRevealDate?.let { "Hidden until ${formatDate(it)}" } ?: "Hidden until you reveal it",
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(top = 8.dp),
                 )
@@ -378,7 +378,7 @@ private fun SecretSection(tx: Transaction, currentUid: String?, onMark: () -> Un
                 }
             }
             else -> Text(
-                "Marked secret by another sign-in. Sign in as that person to reveal it.",
+                "Hidden by another sign-in. Sign in as that person to reveal it.",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(top = 8.dp),
             )

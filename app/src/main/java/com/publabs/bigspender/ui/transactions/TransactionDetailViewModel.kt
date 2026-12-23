@@ -113,11 +113,11 @@ class TransactionDetailViewModel(
     fun markSecret(revealDate: LocalDate?) = guarded {
         val uid = container.auth.currentUser.value?.uid
         if (uid == null) {
-            say("Sign in first: a secret gift is kept in your own private space")
+            say("Sign in first: a hidden transaction is kept in your own private space")
             return@guarded
         }
         container.transactions.markSecret(id, uid, revealDate)
-        say("Marked as a secret gift")
+        say("Hidden from your partner")
     }
 
     fun reveal() = guarded {

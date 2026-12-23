@@ -174,10 +174,13 @@ class TransactionsLogicTest {
             link("full", reimbursement, "fee", "rebate"),
             link("partial", reimbursement, "dentist", "claim"),
             link("transfer", com.publabs.bigspender.data.model.LinkType.INTERNAL_TRANSFER, "out", "in"),
+            // The card side has not been imported yet; it is still not spending.
+            link("payment", com.publabs.bigspender.data.model.LinkType.CARD_PAYMENT, "gone"),
+            link("undoneTransfer", com.publabs.bigspender.data.model.LinkType.INTERNAL_TRANSFER, "out", "in", status = com.publabs.bigspender.data.model.LinkStatus.UNDONE),
             link("undone", reimbursement, "buy", "refund", status = com.publabs.bigspender.data.model.LinkStatus.UNDONE),
             link("missing", reimbursement, "fee", "gone"),
         )
-        assertEquals(setOf("full"), cancelledOutLinkIds(links, legs))
+        assertEquals(setOf("full", "transfer", "payment"), cancelledOutLinkIds(links, legs))
         assertEquals(false, TxFilterState().showCancelledOut)
         assertEquals(1, TxFilterState(showCancelledOut = true).activeCount)
     }
@@ -194,7 +197,7 @@ class TransactionsLogicTest {
     fun `hidden item choices are named`() {
         assertEquals(emptyList<String>(), TxFilterState().hiddenItemLabels)
         assertEquals(
-            listOf("Excluded only", "Cancelled out shown", "Secret shown"),
+            listOf("Only excluded", "With cancelled out", "With hidden"),
             TxFilterState(excluded = ExcludedFilter.ONLY, showCancelledOut = true, secret = SecretFilter.SHOW).hiddenItemLabels,
         )
     }

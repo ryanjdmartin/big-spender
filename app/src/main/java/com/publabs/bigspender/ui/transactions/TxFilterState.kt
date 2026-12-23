@@ -9,15 +9,15 @@ import com.publabs.bigspender.data.model.TransactionFilter
 import java.time.LocalDate
 
 enum class ExcludedFilter(val label: String) {
-    HIDE("Excluded hidden"), SHOW("Excluded shown"), ONLY("Excluded only")
+    HIDE("Excluded not listed"), SHOW("With excluded"), ONLY("Only excluded")
 }
 
 /**
- * Secret gifts in the list. Hidden unless asked for, so the list can be shown to the person the
+ * Secret gifts ("Hidden" in the app's wording) in the list. Left out unless asked for, so the list can be shown to the person the
  * gift is for; totals are not affected. Applied to the loaded rows ([keeps]), not in the query.
  */
 enum class SecretFilter(val label: String) {
-    HIDE("Secret hidden"), SHOW("Secret shown"), ONLY("Secret only");
+    HIDE("Hidden not listed"), SHOW("With hidden"), ONLY("Only hidden");
 
     fun keeps(isSecret: Boolean): Boolean = when (this) {
         HIDE -> !isSecret
@@ -41,8 +41,8 @@ data class TxFilterState(
     val excluded: ExcludedFilter = ExcludedFilter.HIDE,
     val secret: SecretFilter = SecretFilter.HIDE,
     /**
-     * Also list pairs that cancel out completely: a fee with its rebate, a card hold with its
-     * release, a purchase refunded in full (see [cancelledOutLinkIds]). Hidden otherwise.
+     * Also list linked rows that cancel out: transfers between own accounts, card payments, a fee
+     * with its rebate, a card hold with its release, a purchase refunded in full (see [cancelledOutLinkIds]). Hidden otherwise.
      */
     val showCancelledOut: Boolean = false,
 ) {
@@ -75,11 +75,11 @@ data class TxFilterState(
     /** Whether [cleared] would change anything: a filter is set besides the search text, which has its own clear button. */
     val canReset: Boolean get() = this != cleared()
 
-    /** What was changed about the normally hidden rows, in words ("Excluded only"). */
+    /** What was changed about the normally hidden rows, in words ("Only excluded"). */
     val hiddenItemLabels: List<String>
         get() = listOfNotNull(
             excluded.label.takeIf { excluded != ExcludedFilter.HIDE },
-            "Cancelled out shown".takeIf { showCancelledOut },
+            "With cancelled out".takeIf { showCancelledOut },
             secret.label.takeIf { secret != SecretFilter.HIDE },
         )
 
@@ -123,13 +123,15 @@ fun groupByDay(rows: List<TxRow>): List<DayGroup> =
         }
 
 /**
- * Ids of the active reimbursement links whose money back equals the expense exactly, so nothing
- * was spent in the end. [legs] are the links' transactions; a link with a leg missing (not
- * imported, deleted) is not counted.
+ * Ids of the active links whose rows are neither spending nor income in the end. Transfers and card
+ * payments always are, as in the reports, even while the other side has not been imported. A
+ * reimbursement is when the money back equals the expense exactly; [legs] are the links'
+ * transactions, and a reimbursement with a leg missing (not imported, deleted) is not counted.
  */
 fun cancelledOutLinkIds(links: List<ReconciliationLink>, legs: List<Transaction>): Set<String> {
     val byId = legs.filter { !it.deleted }.associateBy { it.id }
-    return links.filter { !it.deleted && it.status.isActive && it.type == LinkType.REIMBURSEMENT }.mapNotNullTo(HashSet()) { link ->
+    return links.filter { !it.deleted && it.status.isActive }.mapNotNullTo(HashSet()) { link ->
+        if (link.type != LinkType.REIMBURSEMENT) return@mapNotNullTo link.id
         val ids = link.transactionIdList
         val rows = ids.mapNotNull(byId::get)
         val out = rows.filter { it.direction == Direction.EXPENSE }.sumOf { it.amountCents }
