@@ -1,5 +1,6 @@
 package com.publabs.bigspender.ui.importing
 
+import com.publabs.bigspender.data.model.CategorySource
 import com.publabs.bigspender.data.model.Direction
 import com.publabs.bigspender.domain.ingest.StagedMatchKind
 import com.publabs.bigspender.ingest.StagedReviewRow
@@ -66,5 +67,17 @@ data class ReviewSummary(
                 uncategorized = uncategorized, missingAccount = missingAccount, expenseCents = expense, incomeCents = income,
             )
         }
+    }
+}
+
+/** Which rows of an import the review list shows. */
+enum class ReviewFilter(val label: String) {
+    ALL("All"), AI("AI suggestions"), NO_CATEGORY("No category");
+
+    fun keeps(row: StagedReviewRow): Boolean = when (this) {
+        ALL -> true
+        // Claude's answers, sure or not; a guess the user took becomes their own pick and leaves.
+        AI -> row.staged.suggestedSubcategoryId != null && row.staged.suggestionSource == CategorySource.AI
+        NO_CATEGORY -> row.staged.suggestedSubcategoryId == null
     }
 }

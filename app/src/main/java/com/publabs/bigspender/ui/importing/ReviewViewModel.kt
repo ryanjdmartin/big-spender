@@ -35,7 +35,14 @@ data class ReviewUiState(
     val discarded: Boolean = false,
     /** For a CSV import: how money in and out were told apart, one line per file. */
     val signNotes: List<CsvSignNote> = emptyList(),
+    /** What the user asked to see; [filter] is what is shown. */
+    val requestedFilter: ReviewFilter = ReviewFilter.ALL,
 ) {
+    val filterCounts: Map<ReviewFilter, Int> = ReviewFilter.entries.associateWith { f -> rows.count(f::keeps) }
+
+    /** Falls back to everything once the last row of a narrower view has been dealt with. */
+    val filter: ReviewFilter = requestedFilter.takeIf { filterCounts.getValue(it) > 0 } ?: ReviewFilter.ALL
+    val shownRows: List<StagedReviewRow> = if (filter == ReviewFilter.ALL) rows else rows.filter(filter::keeps)
     val categoryById: Map<String, SubcategoryLabel> = categories.associateBy { it.id }
     val accountById: Map<String, Account> = accounts.associateBy { it.id }
 
@@ -57,6 +64,7 @@ class ReviewViewModel(private val container: AppContainer, private val batchId: 
         val commitResult: CommitResult? = null,
         val discarded: Boolean = false,
         val signNotes: List<CsvSignNote> = emptyList(),
+        val filter: ReviewFilter = ReviewFilter.ALL,
     )
 
     private val local = MutableStateFlow(Local())
@@ -112,6 +120,7 @@ class ReviewViewModel(private val container: AppContainer, private val batchId: 
             commitResult = l.commitResult,
             discarded = l.discarded,
             signNotes = l.signNotes,
+            requestedFilter = l.filter,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ReviewUiState())
 
@@ -145,10 +154,14 @@ class ReviewViewModel(private val container: AppContainer, private val batchId: 
         }
     }
 
+    fun setFilter(filter: ReviewFilter) = local.update { it.copy(filter = filter) }
+
     fun suggestWithAi() = act(busy = "Asking Claude for categories") {
         val changed = pipeline.suggestWithAi(batchId)
+        // The new suggestions are scattered through the import: show just those.
+        if (changed > 0) setFilter(ReviewFilter.AI)
         val message = when {
-            changed > 0 -> "${plural(changed, "row")} got a suggestion."
+            changed > 0 -> "${plural(changed, "row")} got a suggestion. Showing the AI suggestions."
             // The pipeline swallows AI failures (suggestions are optional), so explain the likely cause.
             !state.value.hasApiKey -> "Add a Claude API key in Settings to get suggestions."
             state.value.rows.none { it.staged.suggestedSubcategoryId == null } -> "Every row already has a suggestion."

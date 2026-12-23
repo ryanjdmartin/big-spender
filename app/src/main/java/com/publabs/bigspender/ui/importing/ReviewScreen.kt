@@ -164,6 +164,7 @@ fun ReviewScreen(
                     onConfirmMatch = vm::confirmMatch,
                     onClearMatch = vm::clearMatch,
                     onSuggest = vm::suggestWithAi,
+                    onFilter = vm::setFilter,
                     onSettings = onSettings,
                     onFlip = vm::flip,
                     onColumns = onColumns,
@@ -301,6 +302,7 @@ private fun ReviewList(
     onConfirmMatch: (String) -> Unit,
     onClearMatch: (String) -> Unit,
     onSuggest: () -> Unit,
+    onFilter: (ReviewFilter) -> Unit,
     onSettings: () -> Unit,
     onFlip: (Int) -> Unit,
     onColumns: (Int) -> Unit,
@@ -386,7 +388,25 @@ private fun ReviewList(
                 }
             }
         }
-        items(state.rows, key = { it.staged.id }) { row ->
+        // Only worth offering when it would narrow the list.
+        val views = ReviewFilter.entries.filter { it == ReviewFilter.ALL || state.filterCounts.getValue(it) in 1 until state.rows.size }
+        if (views.size > 1) {
+            item(key = "filter") {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    views.forEach { view ->
+                        FilterChip(
+                            selected = state.filter == view,
+                            onClick = { onFilter(view) },
+                            label = { Text("${view.label} (${state.filterCounts.getValue(view)})") },
+                        )
+                    }
+                }
+            }
+        }
+        items(state.shownRows, key = { it.staged.id }) { row ->
             ReviewRowCard(
                 row = row,
                 state = state,

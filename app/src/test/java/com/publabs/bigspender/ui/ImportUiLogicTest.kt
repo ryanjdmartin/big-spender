@@ -15,7 +15,9 @@ import com.publabs.bigspender.ui.importing.ColumnChoices
 import com.publabs.bigspender.ui.importing.ImportProgress
 import com.publabs.bigspender.ui.importing.ReceiptMatcher
 import com.publabs.bigspender.ui.importing.SubcategoryLabel
+import com.publabs.bigspender.ui.importing.ReviewFilter
 import com.publabs.bigspender.ui.importing.ReviewSummary
+import com.publabs.bigspender.ui.importing.ReviewUiState
 import com.publabs.bigspender.ui.importing.SplitMath
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
@@ -52,6 +54,20 @@ class ImportUiLogicTest {
     @Test
     fun `review chips write a category path the way the rest of the app does`() {
         assertEquals("Food › Grocery", SubcategoryLabel("s1", "Food", "Grocery", CategoryKind.EXPENSE).path)
+    }
+
+    @Test
+    fun `the review list can show only the AI suggestions or the rows without a category`() {
+        fun ai(cents: Long, sure: Boolean) = row(cents, willApply = sure).let { it.copy(staged = it.staged.copy(suggestionSource = CategorySource.AI)) }
+        val rows = listOf(row(100), ai(200, sure = true), ai(300, sure = false), row(400, category = null))
+        val state = ReviewUiState(rows = rows, requestedFilter = ReviewFilter.AI)
+        assertEquals(mapOf(ReviewFilter.ALL to 4, ReviewFilter.AI to 2, ReviewFilter.NO_CATEGORY to 1), state.filterCounts)
+        assertEquals(listOf(200L, 300L), state.shownRows.map { it.staged.amountCents })
+        assertEquals(listOf(400L), state.copy(requestedFilter = ReviewFilter.NO_CATEGORY).shownRows.map { it.staged.amountCents })
+        // A guess the user took is their pick now; once none are left, everything shows again.
+        val handled = state.copy(rows = listOf(row(100), row(200), row(300)))
+        assertEquals(ReviewFilter.ALL, handled.filter)
+        assertEquals(3, handled.shownRows.size)
     }
 
     @Test
