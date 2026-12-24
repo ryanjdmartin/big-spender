@@ -87,7 +87,7 @@ fun ReviewScreen(
     val snackbar = remember { SnackbarHostState() }
     MessageEffect(state.message, snackbar, vm::messageShown)
 
-    LaunchedEffect(state.discarded) { if (state.discarded) onBack() }
+    LaunchedEffect(state.over) { if (state.over) onBack() }
 
     var menuOpen by remember { mutableStateOf(false) }
     var confirmDiscard by remember { mutableStateOf(false) }
@@ -137,11 +137,11 @@ fun ReviewScreen(
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             when {
-                state.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 result != null -> CommitResultView(result, onViewTransactions, onBack)
+                // Past review without a result to show: being added or discarded right now, or over and closing.
+                state.loading || (batch != null && batch.status != BatchStatus.STAGED) ->
+                    CircularProgressIndicator(Modifier.align(Alignment.Center))
                 batch == null -> Notice("This import no longer exists.", onBack)
-                batch.status != BatchStatus.STAGED ->
-                    Notice("This import was already ${batch.status.outcomeLabel.lowercase()}.", onBack)
                 batch.error != null ->
                     Notice("This import could not be read: ${batch.error}\n\nRetry or discard it from the Import tab.", onBack)
                 state.rows.isEmpty() -> Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {

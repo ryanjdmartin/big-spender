@@ -388,7 +388,14 @@ class DefaultImportPipeline(
     /**
      * @throws IllegalStateException when the batch is not STAGED or a ticked row has no account.
      */
-    override suspend fun commit(batchId: String): CommitResult {
+    override suspend fun commit(batchId: String): CommitResult = commit(batchId, onStored = {})
+
+    /**
+     * [commit] for a screen: [onStored] gets the result as soon as the rows are in and the batch is
+     * COMMITTED. The follow-ups after that (other waiting imports are checked again, links are
+     * looked for) can ask Claude, so this may return only minutes later.
+     */
+    suspend fun commit(batchId: String, onStored: (CommitResult) -> Unit): CommitResult {
         val batch = checkNotNull(imports.getBatch(batchId)) { "No import batch $batchId" }
         check(batch.status == BatchStatus.STAGED) { "Import is already ${batch.status.name.lowercase()}" }
         val rows = imports.getStaged(batchId)
@@ -454,6 +461,13 @@ class DefaultImportPipeline(
             indexHits.forEach { (merchant, count) -> merchantMappings.recordHit(merchant, count) }
             imports.upsertBatch(batch.copy(status = BatchStatus.COMMITTED, rawPayloadPath = null, error = null))
         }
+        val result = CommitResult(
+            batchId = batchId,
+            insertedIds = inserted.map { it.id },
+            mergedProvisionalIds = merged.map { it.id },
+            skipped = rows.size - inserted.size - merged.size,
+        )
+        onStored(result)
 
         deletePayload(batch)
         // Other imports still waiting for review were checked for duplicates before these rows
@@ -463,12 +477,7 @@ class DefaultImportPipeline(
         taught.forEach { categorization.applyMappingToUncategorized(it) }
         val written = inserted + merged
         if (written.isNotEmpty()) notifyCommitted(written.minOf { it.date }, written.maxOf { it.date })
-        return CommitResult(
-            batchId = batchId,
-            insertedIds = inserted.map { it.id },
-            mergedProvisionalIds = merged.map { it.id },
-            skipped = rows.size - inserted.size - merged.size,
-        )
+        return result
     }
 
     private suspend fun waitingIds(except: String): List<String> =

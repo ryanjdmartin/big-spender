@@ -220,8 +220,10 @@ fun ImportHomeScreen(
     val finished = state.jobs.firstOrNull { it.state is ImportJobState.Done && !it.opened }
     LaunchedEffect(finished?.id) {
         val done = finished?.state as? ImportJobState.Done ?: return@LaunchedEffect
+        // Looked up first: marking the job changes this effect's key, which cancels a lookup still running.
+        val waiting = done.rowCount > 0 && vm.isWaitingForReview(done.batchId)
         vm.markOpened(finished.id)
-        if (done.rowCount > 0 && vm.isWaitingForReview(done.batchId)) onReview(done.batchId)
+        if (waiting) onReview(done.batchId)
     }
     // A CSV file whose columns could not be worked out opens the columns screen once, the same way.
     val unmapped = state.jobs.firstOrNull { it.state is ImportJobState.NeedsColumns }

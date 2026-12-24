@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.publabs.bigspender.AppContainer
 import com.publabs.bigspender.data.entity.Account
 import com.publabs.bigspender.data.entity.ImportBatch
+import com.publabs.bigspender.data.model.BatchStatus
 import com.publabs.bigspender.data.model.Direction
 import com.publabs.bigspender.ingest.CommitResult
 import com.publabs.bigspender.ingest.CsvSignNote
@@ -52,6 +53,14 @@ data class ReviewUiState(
 
     /** What the document said about its account, when nothing was resolved from it. */
     val accountHint: String? = rows.firstNotNullOfOrNull { it.staged.accountHint }
+
+    /**
+     * Nothing is left to review, so the screen closes: the import was discarded here, or it was dealt
+     * with before this screen opened (Android restores the screen after ending the app in the
+     * background). While it is being added or discarded here it has left STAGED too, but is still [busy].
+     */
+    val over: Boolean = discarded ||
+        (busy == null && commitResult == null && batch != null && batch.status != BatchStatus.STAGED)
 }
 
 class ReviewViewModel(private val container: AppContainer, private val batchId: String) : ViewModel() {
@@ -177,9 +186,10 @@ class ReviewViewModel(private val container: AppContainer, private val batchId: 
         container.appScope.launch {
             try {
                 // For a CSV import this also remembers the file's column layout for next time.
-                val result = container.csvImporter.commitRemembering(batchId) { pipeline.commit(batchId) }
+                container.csvImporter.commitRemembering(batchId) {
+                    pipeline.commit(batchId) { stored -> local.update { it.copy(busy = null, commitResult = stored) } }
+                }
                 coordinator.forgetBatch(batchId)
-                local.update { it.copy(busy = null, commitResult = result) }
             } catch (e: CancellationException) {
                 local.update { it.copy(busy = null) }
                 throw e
