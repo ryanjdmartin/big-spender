@@ -2,7 +2,6 @@ package com.publabs.bigspender.sync
 
 import android.util.Log
 import com.publabs.bigspender.data.dao.SyncMaintenanceDao
-import com.publabs.bigspender.data.model.JsonLists
 import com.publabs.bigspender.data.repo.TransactionRepository
 import com.publabs.bigspender.domain.sync.SyncStore
 import com.publabs.bigspender.domain.sync.SyncedEntity
@@ -49,9 +48,8 @@ import kotlinx.serialization.json.JsonObject
  * skipped. A remote row that loses to newer local values leaves the row dirty, and it is pushed.
  * (`SyncedRepository.applyRemote` feeds the remote HLCs to the device clock.)
  *
- * Secret gifts are described in [SyncDocs]. Two related leaks are closed here as well: a learned
- * merchant mapping and a reconciliation link (whose `reason` text can quote amounts) are held back
- * while the only transactions behind them are the user's own secrets; they go out once revealed.
+ * Secret gifts are described in [SyncDocs], along with the learned merchants and links that would
+ * give one away. Those are kept off the server, or taken back from it, by [withhold].
  *
  * Nothing here deletes local data when sync stops: signing out only ends the session.
  */
@@ -106,6 +104,9 @@ class FirestoreSyncEngine(
 
     private val pushRequests = Channel<Unit>(Channel.CONFLATED)
     private val retryNow = Channel<Unit>(Channel.CONFLATED)
+
+    /** By collection, the telltale rows known to be off the server ([withhold]). Guarded by [applyMutex]. */
+    private val withheld = HashMap<String, MutableSet<String>>()
 
     private var job: Job? = null
     private val busy = AtomicInteger(0)
@@ -231,6 +232,7 @@ class FirestoreSyncEngine(
      * merges per field, so re-sending rows the household already has is harmless.
      */
     private suspend fun prepare(current: SyncSession) {
+        applyMutex.withLock { withheld.clear() }
         val last = prefs.getString(KEY_LAST_HOUSEHOLD)
         if (last == current.householdId) return
         if (last != null) localDao.markEverythingDirty()
@@ -291,9 +293,10 @@ class FirestoreSyncEngine(
     }
 
     private suspend fun <T : SyncedEntity> pushStore(current: SyncSession, store: SyncStore<T>) {
-        val dirty = store.getDirty()
-        if (dirty.isEmpty()) return
         val collection = store.collection
+        val telltale = if (collection in SyncDocs.TELLTALE) withhold(current, store) else emptySet()
+        val dirty = store.getDirty().filterNot { it.id in telltale }
+        if (dirty.isEmpty()) return
 
         if (collection == SyncDocs.TRANSACTIONS) {
             // Splits follow their transaction between the shared and the private collection, so
@@ -303,7 +306,7 @@ class FirestoreSyncEngine(
             dirty.forEach { localDao.markSplitsDirtyOf(it.id) }
         }
 
-        val rows = dirty.map { store.encode(it) }.filterNot { withheld(current, collection, it) }
+        val rows = dirty.map { store.encode(it) }
         for (chunk in rows.chunked(config.pushBatchSize)) {
             applyMutex.withLock {
                 val parentOwners: Map<String, String?> =
@@ -344,28 +347,54 @@ class FirestoreSyncEngine(
     }
 
     /**
-     * True for a shared row that would give a secret gift away and therefore stays local (and
-     * dirty) for now:
+     * The rows of [store] that would give a secret gift of this user away, which a push must leave out:
      *  - a merchant mapping whose merchant appears only on this user's secret transactions
      *    ("Tiffany -> Gifts" in the partner's merchant index);
-     *  - a reconciliation link that involves one of this user's secret transactions (its `reason`
-     *    is free text that may quote the amount).
-     * Both go out with the first push after the reveal.
+     *  - a reconciliation link that involves one of them (its `reason` is free text that may quote
+     *    the amount).
+     *
+     * One that is on the server, because it was shared before the transaction was hidden, is
+     * replaced with a stub there. They are kept dirty, so they go out with the first push after the reveal.
      */
-    private suspend fun withheld(current: SyncSession, collection: String, row: JsonObject): Boolean =
-        when (collection) {
-            SyncDocs.MERCHANT_MAPPINGS -> {
-                val key = SyncDocs.string(row, "normalizedMerchant").orEmpty()
-                key.isNotEmpty() &&
-                    localDao.countSecretForMerchant(key, current.uid) > 0 &&
-                    localDao.countOpenForMerchant(key, current.uid) == 0
+    private suspend fun <T : SyncedEntity> withhold(current: SyncSession, store: SyncStore<T>): Set<String> {
+        val collection = store.collection
+        val telltale = telltaleRows(collection, current.uid)
+        applyMutex.withLock {
+            val done = withheld.getOrPut(collection) { HashSet() }
+            done.retainAll(telltale)
+            for (ids in (telltale - done).chunked(config.pushBatchSize)) {
+                markDirty(collection, ids)
+                val stamp = now()
+                val displaced = current.remote.transact { read ->
+                    val shared = ids.map { DocRef(RemoteCollection(RemoteScope.SHARED, collection), it) }
+                        .mapNotNull { ref -> read(ref)?.let { ref to it } }
+                        .filter { (_, doc) -> SyncDocs.givesAway(doc, current.uid) }
+                    TxResult(
+                        shared.associate { (ref, _) -> ref to SyncDocs.stub(ref.id, current.uid, stamp) },
+                        shared.map { (_, doc) -> doc },
+                    )
+                }
+                // Keep what the partner had changed. Merging it in marks the rows clean.
+                for (doc in displaced) if (store.applyRemoteJson(doc).localChanged) onRemoteChange(collection)
+                markDirty(collection, ids)
+                done += ids
             }
-            SyncDocs.RECONCILIATION_LINKS -> {
-                val ids = JsonLists.decode(SyncDocs.string(row, "transactionIds"))
-                ids.isNotEmpty() && ids.chunked(500).any { localDao.countSecretAmong(it, current.uid) > 0 }
-            }
-            else -> false
         }
+        return telltale
+    }
+
+    private suspend fun telltaleRows(collection: String, uid: String): Set<String> = when (collection) {
+        SyncDocs.MERCHANT_MAPPINGS -> localDao.mappingsOfSecrets(uid)
+        SyncDocs.RECONCILIATION_LINKS -> localDao.linksOfSecrets(uid)
+        else -> emptyList()
+    }.toSet()
+
+    private suspend fun markDirty(collection: String, ids: List<String>) {
+        when (collection) {
+            SyncDocs.MERCHANT_MAPPINGS -> localDao.markMappingsDirty(ids)
+            SyncDocs.RECONCILIATION_LINKS -> localDao.markLinksDirty(ids)
+        }
+    }
 
     // ---- pull ------------------------------------------------------------------------------------
 
@@ -431,9 +460,10 @@ class FirestoreSyncEngine(
         doc: RemoteDoc,
     ): Boolean {
         val shared = collection.scope == RemoteScope.SHARED
-        if (shared && collection.name in SyncDocs.SECRET_CAPABLE && SyncDocs.hidesRow(doc.data)) {
+        val hideable = collection.name in SyncDocs.SECRET_CAPABLE || collection.name in SyncDocs.TELLTALE
+        if (shared && hideable && SyncDocs.hidesRow(doc.data)) {
             // Hidden by the partner: this phone must not keep the row. Hidden by this user: the
-            // private collection holds the row, nothing to do.
+            // private collection or, for a telltale row, this phone holds it; nothing to do.
             if (SyncDocs.secretOwner(doc.data) != current.uid) purge(collection.name, doc.id)
             return false
         }
@@ -441,6 +471,10 @@ class FirestoreSyncEngine(
         val result = store.applyRemoteJson(doc.data)
         if (result.localChanged) onRemoteChange(collection.name)
         var needsPush = result.remoteNeedsUpdate
+
+        // The partner's phone put a row on the server that this one was withholding (they raced):
+        // the next push takes it back again.
+        if (shared && withheld[collection.name]?.remove(doc.id) == true) needsPush = true
 
         if (shared && collection.name == SyncDocs.TRANSACTION_SPLITS) {
             // The partner added or edited a split of a transaction this user has since made secret
@@ -459,6 +493,8 @@ class FirestoreSyncEngine(
         when (collection) {
             SyncDocs.TRANSACTIONS -> localDao.purgeTransaction(id)
             SyncDocs.TRANSACTION_SPLITS -> localDao.purgeSplit(id)
+            SyncDocs.MERCHANT_MAPPINGS -> localDao.purgeMapping(id)
+            SyncDocs.RECONCILIATION_LINKS -> localDao.purgeLink(id)
         }
     }
 

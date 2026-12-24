@@ -169,6 +169,9 @@ class SettingsRepository(
     fun observe(): Flow<HouseholdSettings> = dao.observe().map { it ?: HouseholdSettings() }
     suspend fun get(): HouseholdSettings = dao.get() ?: HouseholdSettings()
 
+    /** A phone that saves something here before it joins the household must not bring blank keys along. */
+    override fun unsaved(id: String): HouseholdSettings = HouseholdSettings()
+
     /** Read-modify-write of the settings row, creating it on first use. */
     suspend fun save(transform: (HouseholdSettings) -> HouseholdSettings): HouseholdSettings = tx.run {
         val current = dao.get() ?: HouseholdSettings()

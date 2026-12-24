@@ -651,6 +651,9 @@ class DefaultImportPipeline(
      * gets merchant normalisation, the index / rule categorisation and the exclusion rules.
      *
      * @param subcategoryId the user's own pick (stored as MANUAL and taught to the merchant index).
+     * @param sharedIds for a transaction that the other phone may add as well (a bank alert): the
+     *   ids it can have, the one to add it under first. When a row with one of them is already here,
+     *   deleted or not, nothing is added and that row is returned.
      * @throws IllegalArgumentException when the candidate has no resolvable account or a non-positive amount.
      */
     suspend fun addDirect(
@@ -658,8 +661,10 @@ class DefaultImportPipeline(
         sourceType: SourceType = SourceType.MANUAL,
         subcategoryId: String? = null,
         note: String? = null,
+        sharedIds: List<String> = emptyList(),
     ): Transaction {
         require(candidate.amountCents > 0) { "Amount must be positive" }
+        sharedIds.firstNotNullOfOrNull { transactions.getRaw(it) }?.let { return it }
         val accountId = candidate.accountId
             ?: AccountResolver.resolve(candidate.accountHint, accounts.getAll())?.id
         requireNotNull(accountId) { "Pick an account" }
@@ -672,32 +677,35 @@ class DefaultImportPipeline(
             )
         }
         val rule = ExclusionMatcher.firstMatch(exclusionRules.getEnabled(), candidate.rawDescription, accountId)
+        val row = Transaction(
+            accountId = accountId,
+            date = candidate.date,
+            postedDate = candidate.postedDate,
+            amountCents = candidate.amountCents,
+            direction = candidate.direction,
+            rawDescription = candidate.rawDescription.trim(),
+            merchant = merchant.display,
+            normalizedMerchant = merchant.key,
+            subcategoryId = subcategoryId ?: decision?.subcategoryId,
+            categorySource = when {
+                subcategoryId != null -> CategorySource.MANUAL
+                decision != null -> decision.source
+                else -> CategorySource.NONE
+            },
+            categoryConfidence = if (subcategoryId != null) null else decision?.confidence,
+            note = note?.trim()?.takeIf(String::isNotEmpty),
+            excluded = rule != null,
+            excludedByRuleId = rule?.id,
+            provisional = candidate.provisional,
+            sourceType = sourceType,
+            createdByUid = currentUid(),
+        )
         val stored = tx.run {
-            val created = transactions.upsert(
-                Transaction(
-                    accountId = accountId,
-                    date = candidate.date,
-                    postedDate = candidate.postedDate,
-                    amountCents = candidate.amountCents,
-                    direction = candidate.direction,
-                    rawDescription = candidate.rawDescription.trim(),
-                    merchant = merchant.display,
-                    normalizedMerchant = merchant.key,
-                    subcategoryId = subcategoryId ?: decision?.subcategoryId,
-                    categorySource = when {
-                        subcategoryId != null -> CategorySource.MANUAL
-                        decision != null -> decision.source
-                        else -> CategorySource.NONE
-                    },
-                    categoryConfidence = if (subcategoryId != null) null else decision?.confidence,
-                    note = note?.trim()?.takeIf(String::isNotEmpty),
-                    excluded = rule != null,
-                    excludedByRuleId = rule?.id,
-                    provisional = candidate.provisional,
-                    sourceType = sourceType,
-                    createdByUid = currentUid(),
-                ),
-            )
+            val created = if (sharedIds.isEmpty()) {
+                transactions.upsert(row)
+            } else {
+                transactions.insertOnce(row.copy(id = sharedIds.first()))
+            }
             if (subcategoryId != null) merchantMappings.learn(merchant.key, subcategoryId, MappingSource.MANUAL)
             if (decision?.source == CategorySource.INDEX) merchantMappings.recordHit(merchant.key)
             created

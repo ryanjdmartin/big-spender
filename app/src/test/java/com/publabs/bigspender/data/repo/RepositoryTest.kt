@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.publabs.bigspender.AppContainer
 import com.publabs.bigspender.data.AppDatabase
+import com.publabs.bigspender.data.entity.HouseholdSettings
+import com.publabs.bigspender.data.entity.ReconciliationLink
 import com.publabs.bigspender.data.entity.Subcategory
 import com.publabs.bigspender.data.entity.Transaction
 import com.publabs.bigspender.data.model.CategoryKind
@@ -23,6 +25,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -273,6 +276,33 @@ class RepositoryTest {
     }
 
     @Test
+    fun `a link found by code has the same id each time, except next to one that is on record`() = runBlocking {
+        val payment = app.transactions.upsert(tx("BILL PAYMENT CARD", 50_000, "2026-03-20", chequing)).id
+        val received = app.transactions.upsert(tx("PAYMENT THANK YOU", 50_000, "2026-03-21", visa, Direction.INCOME)).id
+        suspend fun found(vararg ids: String) = app.reconciliation.link(
+            LinkType.CARD_PAYMENT, ids.toList(), LinkStatus.AUTO_APPLIED, 0.9f, "test", DetectedBy.RULE, detected = true,
+        )
+
+        val first = found(received, payment)
+        assertEquals(ReconciliationLink.idFor(LinkType.CARD_PAYMENT, listOf(payment, received)), first.id)
+        // Deleted along with an import, then found again: the same link is back.
+        app.reconciliation.unlink(first.id)
+        app.reconciliation.delete(first.id)
+        assertEquals(first.id, found(payment, received).id)
+        assertEquals(first.id, app.transactions.get(payment)!!.linkGroupId)
+        app.reconciliation.unlink(first.id)
+
+        // A payment seen from one side, joined by the other, undone, and seen from one side once more.
+        val single = found(payment)
+        app.reconciliation.setMembers(single.id, listOf(payment, received), 0.95f, "both sides")
+        app.reconciliation.unlink(single.id)
+        val again = found(payment)
+        assertNotEquals(single.id, again.id)
+        assertEquals(LinkStatus.UNDONE, app.reconciliation.get(single.id)!!.status)
+        assertEquals(again.id, app.transactions.get(payment)!!.linkGroupId)
+    }
+
+    @Test
     fun `secret, exclusion and duplicate lookups`() = runBlocking {
         val gift = app.transactions.upsert(tx("EXAMPLE JEWELLER", 20_000, "2026-03-01"))
         val secret = app.transactions.markSecret(gift.id, "user-1", LocalDate.parse("2026-03-10"))!!
@@ -377,6 +407,15 @@ class RepositoryTest {
         assertEquals("test-key", saved.claudeApiKey)
         assertEquals("model-x", app.settings.get().claudeModelFast)
         assertEquals(1, app.settings.getDirty().size)
+    }
+
+    @Test
+    fun `the first save of the settings claims only what it sets`() = runBlocking {
+        // A phone that has not joined the household yet must not claim that there is no Claude key.
+        app.settings.save { it }
+        assertNull(app.settings.getRaw(HouseholdSettings.ID))
+        app.settings.save { it.copy(extras = "{\"some\":\"setting\"}") }
+        assertEquals(setOf("extras", "extras.some"), FieldClocks.parse(app.settings.getRaw(HouseholdSettings.ID)!!.fieldClocks).keys)
     }
 
     @Test

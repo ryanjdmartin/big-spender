@@ -5,12 +5,14 @@ import com.publabs.bigspender.data.AppDatabase
 import com.publabs.bigspender.data.dao.SyncedDao
 import com.publabs.bigspender.domain.sync.ApplyResult
 import com.publabs.bigspender.domain.sync.FieldClocks
+import com.publabs.bigspender.domain.sync.Hlc
 import com.publabs.bigspender.domain.sync.HlcClock
 import com.publabs.bigspender.domain.sync.SyncCodec
 import com.publabs.bigspender.domain.sync.SyncMeta
 import com.publabs.bigspender.domain.sync.SyncStore
 import com.publabs.bigspender.domain.sync.SyncedEntity
 import com.publabs.bigspender.domain.sync.mergeFields
+import com.publabs.bigspender.domain.sync.stampWrite
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -73,6 +75,23 @@ abstract class SyncedRepository<T : SyncedEntity>(
         true
     }
 
+    /**
+     * Adds a row that the other phone may add by itself under the same id, unless it is already
+     * here, deleted or not: then that row is returned as it is.
+     *
+     * Its fields get the oldest clock there is. A copy that one phone adds late then never undoes
+     * what was done with the row on the other (filing it, deleting it, matching it with a statement).
+     */
+    suspend fun insertOnce(entity: T): T = tx.run {
+        syncedDao.getRaw(entity.id) ?: run {
+            val fields = codec.dataFields(entity)
+            val stamp = Hlc.oldest(clock.nodeId)
+            val stored = codec.assemble(entity.id, fields, fields.keys.associateWith { stamp }, clock.now().wallMs, dirty = true)
+            syncedDao.upsertAll(listOf(stored))
+            stored
+        }
+    }
+
     /** The row even if tombstoned (for sync and diagnostics). */
     suspend fun getRaw(id: String): T? = syncedDao.getRaw(id)
 
@@ -92,20 +111,24 @@ abstract class SyncedRepository<T : SyncedEntity>(
 
     // ---- internals ---------------------------------------------------------------------------
 
+    /**
+     * What reads show for a row that has never been saved, if anything. Its first save then stamps
+     * only what differs from this, so values nobody chose never outvote the other phone's.
+     */
+    protected open fun unsaved(id: String): T? = null
+
     private suspend fun stampAndStore(entities: List<T>): List<T> {
         val out = ArrayList<T>(entities.size)
         val toWrite = ArrayList<T>(entities.size)
         for (entity in entities) {
             val old = syncedDao.getRaw(entity.id)
-            val newFields = codec.dataFields(entity)
-            val changed = FieldClocks.changedFields(old?.let(codec::dataFields), newFields)
-            if (old != null && changed.isEmpty()) {
-                out += old
+            val before = (old ?: unsaved(entity.id))?.let(codec::dataFields)
+            val write = stampWrite(before, FieldClocks.parse(old?.fieldClocks), codec.dataFields(entity), clock::now)
+            if (write == null) {
+                out += old ?: entity
                 continue
             }
-            val stamp = clock.now()
-            val clocks = FieldClocks.parse(old?.fieldClocks) + changed.associateWith { stamp }
-            val stored = codec.assemble(entity.id, newFields, clocks, stamp.wallMs, dirty = true)
+            val stored = codec.assemble(entity.id, write.fields, write.clocks, write.stamp.wallMs, dirty = true)
             out += stored
             toWrite += stored
         }

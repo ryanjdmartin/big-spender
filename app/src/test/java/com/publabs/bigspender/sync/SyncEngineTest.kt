@@ -2,6 +2,7 @@ package com.publabs.bigspender.sync
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.publabs.bigspender.data.entity.MerchantMapping
 import com.publabs.bigspender.data.entity.Transaction
 import com.publabs.bigspender.data.model.CategoryKind
 import com.publabs.bigspender.data.model.CategorySource
@@ -16,6 +17,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -281,6 +283,171 @@ class SyncEngineTest {
         assertEquals(grocery, b.merchantMappings.lookup("SPARKLE JEWELLERS")?.subcategoryId)
         assertEquals(1, b.reconciliation.getAll().size)
         assertEquals(0, a.dirtyCount())
+    }
+
+    private val stubKeys = setOf("id", "secretStub", "secretOwnerUid", "updatedAt")
+    private val sparkleLesson = MerchantMapping.idFor("SPARKLE JEWELLERS")
+
+    /** A purchase on A, filed by hand, which teaches the merchant index. */
+    private suspend fun giftOnA(): String {
+        val id = a.transactions.upsert(purchase("SPARKLE JEWELLERS", 98_765)).id
+        a.transactions.setCategory(id, grocery, CategorySource.MANUAL)
+        return id
+    }
+
+    @Test
+    fun `the lesson and the link of a gift that is hidden later are taken back, and return on reveal`() = runBlocking {
+        val id = giftOnA()
+        val other = a.transactions.upsert(purchase("CORNER MARKET", 1_200)).id
+        val link = a.reconciliation.link(
+            LinkType.REIMBURSEMENT, listOf(id, other), LinkStatus.SUGGESTED, 0.5f,
+            "Refund of 987.65 from SPARKLE JEWELLERS", DetectedBy.RULE,
+        ).id
+        syncBoth()
+        assertNotNull(b.merchantMappings.getRaw(sparkleLesson))
+        assertNotNull(b.reconciliation.getRaw(link))
+
+        tick()
+        a.transactions.markSecret(id, a.uid)
+        a.sync()
+        assertEquals(stubKeys, backend.shared("merchant_mappings").getValue(sparkleLesson).keys)
+        assertEquals(stubKeys, backend.shared("reconciliation_links").getValue(link).keys)
+        assertFalse(backend.sharedDump().contains("SPARKLE"))
+
+        // Gone from the partner's database, not just from the screen. The owner keeps both.
+        b.sync()
+        assertNull(b.merchantMappings.getRaw(sparkleLesson))
+        assertNull(b.reconciliation.getRaw(link))
+        assertNotNull(b.transactions.get(other))
+        assertEquals(0, b.dirtyCount())
+        assertEquals(grocery, a.merchantMappings.lookup("SPARKLE JEWELLERS")?.subcategoryId)
+        assertNotNull(a.reconciliation.get(link))
+        val writes = backend.writeCount
+        syncBoth()
+        assertEquals("nothing left to take back", writes, backend.writeCount)
+
+        tick()
+        a.transactions.reveal(id)
+        syncBoth()
+        assertEquals(grocery, b.merchantMappings.lookup("SPARKLE JEWELLERS")?.subcategoryId)
+        assertEquals("Refund of 987.65 from SPARKLE JEWELLERS", b.reconciliation.get(link)?.reason)
+        assertEquals(0, a.dirtyCount())
+        assertEquals(0, b.dirtyCount())
+    }
+
+    @Test
+    fun `forgetting the merchant of a hidden gift, or deleting the gift, does not bring its name out`() = runBlocking {
+        val id = giftOnA()
+        syncBoth()
+        tick()
+        a.transactions.markSecret(id, a.uid)
+        syncBoth()
+
+        tick()
+        a.merchantMappings.forget("SPARKLE JEWELLERS")
+        syncBoth()
+        assertFalse(backend.sharedDump().contains("SPARKLE"))
+        tick()
+        a.transactions.delete(id)
+        syncBoth()
+        assertFalse(backend.sharedDump().contains("SPARKLE"))
+        assertNull(b.merchantMappings.getRaw(sparkleLesson))
+        assertNull(b.transactions.getRaw(id))
+    }
+
+    @Test
+    fun `a lesson about a shop with purchases in the open stays shared, or is shared again`() = runBlocking {
+        val open = a.transactions.upsert(purchase("CORNER MARKET", 1_200)).id
+        a.transactions.setCategory(open, grocery, CategorySource.MANUAL)
+        val hidden = a.transactions.upsert(purchase("CORNER MARKET", 9_900)).id
+        val gift = giftOnA()
+        syncBoth()
+        tick()
+        a.transactions.markSecret(hidden, a.uid)
+        a.transactions.markSecret(gift, a.uid)
+        syncBoth()
+        assertEquals(grocery, b.merchantMappings.lookup("CORNER MARKET")?.subcategoryId)
+        assertNull(b.merchantMappings.lookup("SPARKLE JEWELLERS"))
+
+        // The partner then shops at the jeweller's too. What B learned from that is not lost to A's stub.
+        tick()
+        val own = b.transactions.upsert(purchase("SPARKLE JEWELLERS", 5_000)).id
+        b.transactions.setCategory(own, restaurant, CategorySource.MANUAL)
+        b.sync()
+        assertEquals(restaurant, b.merchantMappings.lookup("SPARKLE JEWELLERS")?.subcategoryId)
+        syncBoth()
+        syncBoth()
+        for (device in listOf(a, b)) {
+            assertEquals(restaurant, device.merchantMappings.lookup("SPARKLE JEWELLERS")?.subcategoryId)
+            assertNotNull(device.transactions.get(own))
+        }
+        assertNull(b.transactions.getRaw(gift))
+        assertFalse(backend.sharedDump().contains("\"amountCents\":98765"))
+        assertEquals(0, a.dirtyCount())
+        assertEquals(0, b.dirtyCount())
+    }
+
+    @Test
+    fun `a lesson the partner had not synced yet goes with the hidden row`() = runBlocking {
+        val id = a.transactions.upsert(purchase("SPARKLE JEWELLERS")).id
+        syncBoth()
+        tick()
+        b.transactions.setCategory(id, grocery, CategorySource.MANUAL) // on B, offline
+        tick()
+        a.transactions.markSecret(id, a.uid)
+        a.sync()
+
+        b.sync() // uploads the lesson before it learns that the row is hidden
+        assertNull(b.transactions.getRaw(id))
+        assertNull(b.merchantMappings.getRaw(sparkleLesson))
+        a.sync()
+        assertFalse(backend.sharedDump().contains("SPARKLE"))
+        b.sync()
+        assertNull(b.merchantMappings.getRaw(sparkleLesson))
+        assertEquals(0, b.dirtyCount())
+    }
+
+    @Test
+    fun `what an older build left on the server about a hidden gift is cleaned up`() = runBlocking {
+        val id = giftOnA()
+        syncBoth()
+        val document = backend.shared("merchant_mappings").getValue(sparkleLesson)
+        tick()
+        a.transactions.markSecret(id, a.uid)
+        syncBoth()
+
+        // Builds up to 13 left the document alone, and merge their own copy back into a stub.
+        val stub = backend.shared("merchant_mappings").getValue(sparkleLesson)
+        for (left in listOf(document, JsonObject(document + stub))) {
+            backend.store(b.uid, "older-build").transact {
+                TxResult(mapOf(DocRef(RemoteCollection(RemoteScope.SHARED, "merchant_mappings"), sparkleLesson) to left), Unit)
+            }
+            assertTrue(backend.sharedDump().contains("SPARKLE"))
+            a.sync()
+            assertEquals(stubKeys, backend.shared("merchant_mappings").getValue(sparkleLesson).keys)
+            b.sync()
+            assertNull(b.merchantMappings.getRaw(sparkleLesson))
+        }
+    }
+
+    @Test
+    fun `running engines take a hidden gift's shop back as well`() = runBlocking {
+        a.engine.start()
+        b.engine.start()
+        val id = giftOnA()
+        a.engine.notifyLocalChange()
+        eventually { b.transactions.get(id) != null && b.merchantMappings.getRaw(sparkleLesson) != null }
+
+        tick()
+        a.transactions.markSecret(id, a.uid)
+        a.engine.notifyLocalChange()
+        eventually { b.transactions.getRaw(id) == null && b.merchantMappings.getRaw(sparkleLesson) == null }
+        assertFalse(backend.sharedDump().contains("SPARKLE"))
+
+        tick()
+        a.transactions.reveal(id)
+        a.engine.notifyLocalChange()
+        eventually { b.transactions.get(id) != null && b.merchantMappings.lookup("SPARKLE JEWELLERS")?.subcategoryId == grocery }
     }
 
     @Test

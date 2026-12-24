@@ -283,6 +283,12 @@ data class ReconciliationLink(
     override val dirty: Boolean = true,
 ) : SyncedEntity {
     val transactionIdList: List<String> get() = JsonLists.decode(transactionIds)
+
+    companion object {
+        /** Id of a link that a detector finds, so that two phones that both find it store one link. */
+        fun idFor(type: LinkType, transactionIds: List<String>): String =
+            Uuid5.of("link:$type:${transactionIds.distinct().sorted().joinToString(",")}")
+    }
 }
 
 /** Single-row household settings shared by both phones (row id is always [ID]). */
@@ -295,7 +301,7 @@ data class HouseholdSettings(
     val claudeModelFast: String = DEFAULT_MODEL_FAST,
     /** Model for document extraction, receipt splitting, chat. */
     val claudeModelSmart: String = DEFAULT_MODEL_SMART,
-    /** JSON object for settings added later without a schema change. */
+    /** JSON object for settings added later without a schema change. Its keys sync one by one. */
     val extras: String = "{}",
     override val updatedAt: Long = 0,
     override val deleted: Boolean = false,

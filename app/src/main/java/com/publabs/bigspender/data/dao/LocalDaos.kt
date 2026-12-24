@@ -76,6 +76,9 @@ interface CapturedNotificationDao {
     @Query("SELECT * FROM captured_notifications WHERE id = :id")
     suspend fun get(id: String): CapturedNotification?
 
+    @Query("SELECT EXISTS(SELECT 1 FROM captured_notifications WHERE transactionId = :transactionId)")
+    suspend fun hasTransaction(transactionId: String): Boolean
+
     @Query("DELETE FROM captured_notifications WHERE postedAt < :beforeMs")
     suspend fun deleteOlderThan(beforeMs: Long)
 }

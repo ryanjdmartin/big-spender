@@ -178,7 +178,7 @@ class ReconciliationService(
                         revised[p] = null
                         rejectedByAi += links.link(
                             p.type, p.transactionIds, LinkStatus.REJECTED, a.confidence,
-                            "${p.reason} Claude disagreed: ${a.reason}".trim(), DetectedBy.AI,
+                            "${p.reason} Claude disagreed: ${a.reason}".trim(), DetectedBy.AI, detected = true,
                         )
                     }
                 }
@@ -219,6 +219,7 @@ class ReconciliationService(
                 reason = p.reason,
                 // AI only when the rule alone would not even have suggested it.
                 detectedBy = if (p in aiJudged) DetectedBy.AI else DetectedBy.RULE,
+                detected = true,
             )
             if (auto) autoApplied += link else suggested += link
         }

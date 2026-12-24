@@ -8,6 +8,7 @@ package com.publabs.bigspender.domain.sync
  * - [deleted]: tombstone. Rows are never physically removed; read queries filter tombstones out.
  * - [fieldClocks]: JSON object `{"fieldName": "<Hlc string>"}` recording when each field last changed.
  *   A field with no entry has never been edited since the row was created without a clock (seed data).
+ *   A field that is a JSON object of settings also has an entry per key (see `mergeFields`).
  * - [dirty]: local-only flag, true when the row has changes that have not been pushed yet.
  *
  * Every other property of the entity is a "data field" that merges independently by its clock.

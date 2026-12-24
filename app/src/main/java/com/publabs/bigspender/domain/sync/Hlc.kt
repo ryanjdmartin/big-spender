@@ -27,6 +27,9 @@ data class Hlc(val wallMs: Long, val counter: Int, val nodeId: String) : Compara
             counter.toString().padStart(COUNTER_DIGITS, '0') + SEPARATOR + nodeId
 
     companion object {
+        /** Older than the clock of any real edit, but newer than having no clock. */
+        fun oldest(nodeId: String): Hlc = Hlc(0, 0, nodeId)
+
         const val SEPARATOR = ':'
         const val MAX_COUNTER = 99_999
         private const val WALL_DIGITS = 18

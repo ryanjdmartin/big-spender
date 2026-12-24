@@ -206,6 +206,7 @@ stops sync and leaves the data on the phone.
 - `households/{hid}/private/{uid}/transactions|transaction_splits/{rowId}`: secret gifts. Only that
   user can read them (enforced by the rules, not by the app). If the partner already had the
   transaction, the shared document is replaced by a stub without details and the partner's phone
-  deletes its copy. Revealing (by hand, or when the reveal date arrives and the owner's phone next
-  runs the app) moves it back to the shared collection.
+  deletes its copy. The learned merchant and any links that would give it away are held back, or
+  taken back, in the same way. Revealing (by hand, or when the reveal date arrives and the owner's
+  phone next runs the app) moves it back to the shared collection.
 - `users/{uid}` points at the household; `invites/{code}` lets a partner find it.

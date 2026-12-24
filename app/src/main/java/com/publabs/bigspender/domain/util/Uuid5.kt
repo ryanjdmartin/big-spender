@@ -5,7 +5,8 @@ import java.util.UUID
 
 /**
  * Name-based (version 5, SHA-1) UUIDs. Used wherever two phones must independently arrive at the
- * same row id: seed data ("category:EXPENSE/Food") and the merchant index ("merchant:farm boy").
+ * same row id: seed data ("category:EXPENSE/Food"), the merchant index ("merchant:farm boy") and
+ * the bank alerts of a shared account ("alert:...", see `NotificationIngestor`).
  */
 object Uuid5 {
     /** Fixed namespace for this app. Never change it: ids derived from it are already on devices. */

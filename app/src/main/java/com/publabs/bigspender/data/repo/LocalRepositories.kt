@@ -97,6 +97,9 @@ class NotificationRepository(private val dao: CapturedNotificationDao) {
     fun observeRecent(limit: Int = 200): Flow<List<CapturedNotification>> = dao.observeRecent(limit)
     suspend fun get(id: String): CapturedNotification? = dao.get(id)
     suspend fun getUnparsed(): List<CapturedNotification> = dao.getUnparsed()
+
+    /** True when an alert that this phone captured became the transaction [transactionId]. */
+    suspend fun hasTransaction(transactionId: String): Boolean = dao.hasTransaction(transactionId)
     suspend fun save(notification: CapturedNotification) = dao.upsert(notification)
     suspend fun deleteOlderThan(beforeMs: Long) = dao.deleteOlderThan(beforeMs)
 }

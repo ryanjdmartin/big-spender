@@ -11,6 +11,7 @@ import com.publabs.bigspender.data.repo.AccountRepository
 import com.publabs.bigspender.data.repo.NotificationRepository
 import com.publabs.bigspender.domain.notification.NotificationParsers
 import com.publabs.bigspender.domain.notification.ParsedNotification
+import com.publabs.bigspender.domain.util.Uuid5
 import com.publabs.bigspender.ingest.CandidateTransaction
 import com.publabs.bigspender.ingest.DefaultImportPipeline
 import com.publabs.bigspender.ingest.StreamingTransactionSource
@@ -41,6 +42,9 @@ sealed interface CaptureResult {
  * Turns bank-app notifications into provisional transactions. Only notifications from packages
  * configured on an account (`Account.notificationPackage`) are looked at or stored; everything
  * else is dropped unseen. Stored notifications are kept [RETENTION_DAYS] days.
+ *
+ * Both phones get the alerts of a shared account. They work out the same id for the transaction
+ * ([idsFor]), so it exists once however many phones capture it.
  */
 class NotificationIngestor(
     private val accounts: AccountRepository,
@@ -161,7 +165,26 @@ class NotificationIngestor(
             provisional = true,
         )
         emitted.tryEmit(candidate)
-        return pipeline.addDirect(candidate, SourceType.NOTIFICATION)
+        return pipeline.addDirect(candidate, SourceType.NOTIFICATION, sharedIds = idsFor(candidate))
+    }
+
+    /**
+     * The ids under which the other phone may have added this alert's transaction, the one to add
+     * it under first. An id is made from what the alert says, plus a number that keeps equal
+     * purchases on one day apart: each alert this phone captures takes the next number.
+     *
+     * A phone that was off can get an alert the next day and would date it a day late, so the
+     * days around it are looked at too, for a transaction that no alert on this phone accounts for.
+     */
+    private suspend fun idsFor(candidate: CandidateTransaction): List<String> {
+        val merchant = MerchantNormalizer.normalize(candidate.rawDescription).key
+        val what = "${candidate.accountId}/${candidate.direction}/${candidate.amountCents}/$merchant"
+        return listOf(candidate.date, candidate.date.minusDays(1), candidate.date.plusDays(1)).map { day ->
+            var number = 0
+            var id: String
+            do id = Uuid5.of("alert:$what/$day/${number++}") while (notifications.hasTransaction(id))
+            id
+        }
     }
 
     companion object {

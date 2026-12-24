@@ -2,6 +2,7 @@ package com.publabs.bigspender.domain.sync
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -29,9 +30,22 @@ data class MergeResult(
  * When neither side has a clock, or the clocks are equal, the local value is kept and nothing is
  * flagged (this is the case for seed rows that two phones created independently with identical
  * deterministic ids and values). A field one side does not know about (older app version) is kept
- * from the side that has it.
+ * from the side that has it. The [KEYED_FIELDS] merge key by key in the same way.
  */
 fun mergeFields(
+    localFields: Map<String, JsonElement>,
+    localClocks: Map<String, Hlc>,
+    remoteFields: Map<String, JsonElement>,
+    remoteClocks: Map<String, Hlc>,
+): MergeResult {
+    val local = openKeyed(localFields, localClocks)
+    val remote = openKeyed(remoteFields, remoteClocks)
+    val merge = mergeEach(local.fields, local.clocks, remote.fields, remote.clocks)
+    val closed = closeKeyed(merge.fields, merge.clocks)
+    return MergeResult(closed.fields, closed.clocks, merge.localChanged, merge.remoteNeedsUpdate)
+}
+
+private fun mergeEach(
     localFields: Map<String, JsonElement>,
     localClocks: Map<String, Hlc>,
     remoteFields: Map<String, JsonElement>,
@@ -98,6 +112,84 @@ fun mergeFields(
     remoteFields,
     FieldClocks.parse(remoteClocksJson),
 )
+
+/** The fields and clocks a local write leaves on a row, and the clock it was given. */
+class StampedWrite(val fields: Map<String, JsonElement>, val clocks: Map<String, Hlc>, val stamp: Hlc)
+
+/**
+ * A local write of [after] over [before], whose clocks are [clocks]: every field that differs, and
+ * every key of the [KEYED_FIELDS], gets one fresh clock from [now]. With [before] null all of them
+ * do. Returns null when the write changes nothing.
+ */
+fun stampWrite(
+    before: Map<String, JsonElement>?,
+    clocks: Map<String, Hlc>,
+    after: Map<String, JsonElement>,
+    now: () -> Hlc,
+): StampedWrite? {
+    val old = before?.let { openKeyed(it, clocks) }
+    val new = openKeyed(after, emptyMap()).fields
+    // Every write carries all of a row's fields, so what is missing is a key that was taken out.
+    val fields = new + (old?.fields?.keys.orEmpty() - new.keys).associateWith { JsonNull }
+    val changed = FieldClocks.changedFields(old?.fields, fields)
+    if (old != null && changed.isEmpty()) return null
+    val stamp = now()
+    val closed = closeKeyed(fields, old?.clocks.orEmpty() + changed.associateWith { stamp })
+    return StampedWrite(closed.fields, closed.clocks, stamp)
+}
+
+/**
+ * Data fields that hold unrelated settings together, as the text of one JSON object
+ * (`HouseholdSettings.extras`: the GitHub token, remembered CSV layouts, ...). Each key merges by a
+ * clock of its own, named `extras.githubToken`. Merged as one value, saving any one of them on one
+ * phone would replace all the others with whatever that phone had.
+ */
+private val KEYED_FIELDS = setOf("extras")
+
+private val EMPTY_OBJECT: JsonElement = JsonPrimitive("{}")
+
+private class Fields(val fields: Map<String, JsonElement>, val clocks: Map<String, Hlc>)
+
+/** Turns every key of the [KEYED_FIELDS] into a field of its own. A key that was removed is JsonNull. */
+private fun openKeyed(fields: Map<String, JsonElement>, clocks: Map<String, Hlc>): Fields {
+    val present = KEYED_FIELDS.filter { it in fields }
+    if (present.isEmpty()) return Fields(fields, clocks)
+    val openFields = LinkedHashMap(fields)
+    val openClocks = LinkedHashMap(clocks)
+    for (name in present) {
+        val own = clocks.filterKeys { it.startsWith("$name.") }
+        val entries = own.mapValues { JsonNull } + objectIn(fields.getValue(name)).mapKeys { "$name.${it.key}" }
+        openFields[name] = EMPTY_OBJECT
+        openFields += entries
+        // Builds up to 13 write the field as one value: then all of it is as new as that write.
+        val whole = openClocks.remove(name)
+        if (whole != null && own.values.none { it >= whole }) entries.keys.forEach { openClocks[it] = whole }
+    }
+    return Fields(openFields, openClocks)
+}
+
+/**
+ * Undoes [openKeyed]. The field itself keeps the newest clock of its keys, for builds that merge it
+ * as one value. Keys are sorted, so both phones end up with the same text.
+ */
+private fun closeKeyed(fields: Map<String, JsonElement>, clocks: Map<String, Hlc>): Fields {
+    val present = KEYED_FIELDS.filter { it in fields }
+    if (present.isEmpty()) return Fields(fields, clocks)
+    val closedFields = LinkedHashMap(fields)
+    val closedClocks = LinkedHashMap(clocks)
+    for (name in present) {
+        val entries = fields.filterKeys { it.startsWith("$name.") }
+        closedFields.keys.removeAll(entries.keys)
+        val kept = entries.filterValues { it !is JsonNull }.mapKeys { it.key.removePrefix("$name.") }
+        closedFields[name] = JsonPrimitive(JsonObject(kept.toSortedMap()).toString())
+        val newest = entries.keys.mapNotNull(clocks::get).maxOrNull()
+        if (newest == null) closedClocks.remove(name) else closedClocks[name] = newest
+    }
+    return Fields(closedFields, closedClocks)
+}
+
+private fun objectIn(text: JsonElement): Map<String, JsonElement> =
+    runCatching { Json.parseToJsonElement(text.jsonPrimitive.content).jsonObject }.getOrDefault(emptyMap())
 
 /** (De)serialisation and stamping helpers for the `fieldClocks` JSON column. */
 object FieldClocks {

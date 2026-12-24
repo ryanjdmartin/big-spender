@@ -9,6 +9,7 @@ import com.publabs.bigspender.data.model.SourceType
 import java.time.LocalDate
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -173,6 +174,72 @@ class FieldMergeTest {
         assertEquals(setOf("b"), FieldClocks.changedFields(old, mapOf("a" to s("1"), "b" to s("x"))))
         assertEquals(setOf("a", "b"), FieldClocks.changedFields(null, old))
         assertTrue(FieldClocks.changedFields(old, old).isEmpty())
+    }
+
+    // ---- settings kept together in one field -------------------------------------------------------
+
+    private class Row(val fields: Map<String, JsonElement>, val clocks: Map<String, Hlc>)
+
+    private fun extras(vararg entries: Pair<String, String>) =
+        mapOf("extras" to s(JsonObject(entries.associate { (key, value) -> key to s(value) }).toString()))
+
+    private fun Row.write(at: Hlc, vararg entries: Pair<String, String>): Row =
+        stampWrite(fields, clocks, extras(*entries)) { at }!!.let { Row(it.fields, it.clocks) }
+
+    /** The merge, which must come out the same on both phones. */
+    private fun merged(x: Row, y: Row): Row {
+        val one = mergeFields(x.fields, x.clocks, y.fields, y.clocks)
+        val two = mergeFields(y.fields, y.clocks, x.fields, x.clocks)
+        assertEquals(one.fields, two.fields)
+        assertEquals(one.clocks, two.clocks)
+        return Row(one.fields, one.clocks)
+    }
+
+    private val unset = Row(extras(), emptyMap())
+
+    @Test
+    fun `settings in one object that two phones change at once all survive`() {
+        val shared = unset.write(t(1), "token" to "T1")
+        val a = shared.write(t(2, "a"), "token" to "T1", "layout" to "A")
+        val b = shared.write(t(3, "b"), "token" to "T2")
+
+        val both = merged(a, b)
+        assertEquals(extras("layout" to "A", "token" to "T2"), both.fields)
+        assertEquals(mapOf("extras" to t(3, "b"), "extras.layout" to t(2, "a"), "extras.token" to t(3, "b")), both.clocks)
+        assertTrue(mergeFields(a.fields, a.clocks, b.fields, b.clocks).run { localChanged && remoteNeedsUpdate })
+        // Merging again changes nothing, so the phones do not keep sending it back and forth.
+        assertFalse(mergeFields(both.fields, both.clocks, both.fields, both.clocks).run { localChanged || remoteNeedsUpdate })
+    }
+
+    @Test
+    fun `a setting that was taken out stays out until it is set again`() {
+        val shared = unset.write(t(1), "token" to "T1", "layout" to "A")
+        val without = shared.write(t(5), "layout" to "A")
+        assertEquals(extras("layout" to "A"), merged(without, shared).fields)
+        assertEquals(extras("layout" to "A"), merged(without, shared.write(t(4, "b"), "token" to "T4", "layout" to "A")).fields)
+        val again = shared.write(t(6, "b"), "token" to "T6", "layout" to "A")
+        assertEquals(extras("layout" to "A", "token" to "T6"), merged(without, again).fields)
+    }
+
+    @Test
+    fun `an object an older build wrote as one value is as new as that write`() {
+        // It never heard of clocks for single settings...
+        val old = Row(extras("token" to "T5"), mapOf("extras" to t(5)))
+        val new = unset.write(t(4, "b"), "token" to "T4").write(t(6, "b"), "token" to "T4", "layout" to "B")
+        assertEquals(extras("layout" to "B", "token" to "T5"), merged(old, new).fields)
+        // ... or carried them along without keeping them up. What is missing, it took out.
+        val shared = unset.write(t(2), "token" to "T2", "layout" to "A")
+        val later = Row(extras("token" to "T5"), shared.clocks + ("extras" to t(5)))
+        assertEquals(extras("token" to "T5"), merged(later, shared).fields)
+    }
+
+    @Test
+    fun `a write that changes nothing is none, and one over nothing stamps every field`() {
+        val row = unset.write(t(1), "token" to "T1")
+        assertNull(stampWrite(row.fields, row.clocks, extras("token" to "T1")) { error("no clock needed") })
+        val first = stampWrite(null, emptyMap(), mapOf("a" to s("1"), "b" to JsonNull)) { t(7) }!!
+        assertEquals(mapOf("a" to t(7), "b" to t(7)), first.clocks)
+        assertEquals(t(7), first.stamp)
     }
 
     @Test

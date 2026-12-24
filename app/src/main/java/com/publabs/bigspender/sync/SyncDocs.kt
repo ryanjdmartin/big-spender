@@ -32,6 +32,14 @@ import kotlinx.serialization.json.longOrNull
  *    same on the server.
  *
  * A stub is never merged: it has no fields worth keeping, and its clocks must not outvote anything.
+ *
+ * WHAT WOULD GIVE A GIFT AWAY
+ *
+ * A learned merchant names the shop, and the `reason` of a link can quote the amount. Those rows
+ * ([TELLTALE]) stay on the owner's phone while the transactions behind them are secret; the engine
+ * works out which ones, and sends them after the reveal. One that was shared before the
+ * transaction was hidden is replaced with the same kind of stub, on which the partner's phone
+ * deletes its copy. There is no private document for them.
  */
 object SyncDocs {
     const val TRANSACTIONS = "transactions"
@@ -45,6 +53,11 @@ object SyncDocs {
 
     /** Collections whose rows can be secret (directly, or through their parent transaction). */
     val SECRET_CAPABLE: Set<String> = setOf(TRANSACTIONS, TRANSACTION_SPLITS)
+
+    /** Collections with rows that can give a secret transaction away. */
+    val TELLTALE: Set<String> = setOf(MERCHANT_MAPPINGS, RECONCILIATION_LINKS)
+
+    private val STUB_KEYS = setOf(SyncMeta.ID, SECRET_STUB, SECRET_OWNER, SyncMeta.UPDATED_AT)
 
     fun string(doc: JsonObject, key: String): String? = (doc[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
 
@@ -67,6 +80,14 @@ object SyncDocs {
             SyncMeta.UPDATED_AT to JsonPrimitive(updatedAt),
         ),
     )
+
+    /**
+     * True when the shared copy of a telltale row of [uid] still says something. Builds up to 13 do
+     * not know stubs in these collections and merge their copy of the row back into one, so only a
+     * bare stub will do.
+     */
+    fun givesAway(sharedDoc: JsonObject, uid: String): Boolean =
+        !hidesRow(sharedDoc) || (secretOwner(sharedDoc) == uid && sharedDoc.keys != STUB_KEYS)
 
     private fun dataFields(doc: JsonObject) = doc.filterKeys { it !in SyncMeta.NON_DATA_FIELDS }
 
@@ -132,7 +153,11 @@ object SyncDocs {
         val sharedRef = DocRef(RemoteCollection(RemoteScope.SHARED, collection), id)
 
         if (collection !in SECRET_CAPABLE) {
-            val shared = read(sharedRef)
+            val found = read(sharedRef)
+            val hidden = found != null && collection in TELLTALE && hidesRow(found)
+            if (hidden && secretOwner(found) != uid) return PushPlan(emptyMap(), PushOutcome.PurgeLocal)
+            // A stub of our own gives way: the engine sends a telltale row only once nothing is left to hide.
+            val shared = found.takeUnless { hidden }
             val merged = mergeDocs(local, shared)
             val writes = if (shared == null || merged != shared) mapOf(sharedRef to merged) else emptyMap()
             return PushPlan(writes, PushOutcome.Synced(merged))

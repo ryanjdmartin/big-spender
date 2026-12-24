@@ -27,11 +27,32 @@ interface SyncMaintenanceDao {
     @Query("DELETE FROM transaction_splits WHERE id = :id")
     suspend fun purgeSplit(id: String)
 
-    /** Physically removes a transaction and its splits (tombstoned ones too). */
+    @Query(
+        "SELECT m.id FROM merchant_mappings m JOIN transactions t ON t.normalizedMerchant = m.normalizedMerchant " +
+            "WHERE t.id = :transactionId",
+    )
+    suspend fun mappingOf(transactionId: String): String?
+
+    /** Physically removes a merchant mapping, unless a live transaction here is from that merchant. */
+    @Query(
+        "DELETE FROM merchant_mappings WHERE id = :id AND NOT EXISTS (SELECT 1 FROM transactions t " +
+            "WHERE t.deleted = 0 AND t.normalizedMerchant = merchant_mappings.normalizedMerchant)",
+    )
+    suspend fun purgeMapping(id: String)
+
+    @Query("DELETE FROM reconciliation_links WHERE id = :id")
+    suspend fun purgeLink(id: String)
+
+    /**
+     * Physically removes a transaction and its splits (tombstoned ones too), and what was learned
+     * from it alone. (The stub of the mapping may have come first, while the transaction was here.)
+     */
     @Transaction
     suspend fun purgeTransaction(id: String) {
+        val mapping = mappingOf(id)
         purgeSplitsOf(id)
         purgeTransactionRow(id)
+        if (mapping != null) purgeMapping(mapping)
     }
 
     /** Queues every split of a transaction (tombstones included) for the next push. */
@@ -41,23 +62,30 @@ interface SyncMaintenanceDao {
     @Query("UPDATE transaction_splits SET dirty = 1 WHERE id = :id")
     suspend fun markSplitDirty(id: String)
 
-    /** Live transactions with this merchant key that are secret gifts of [uid]. */
+    /**
+     * Merchant mappings, tombstones included, whose merchant is only on secret gifts of [uid]. A
+     * gift that was deleted still counts: deleting it must not bring the name out.
+     */
     @Query(
-        "SELECT COUNT(*) FROM transactions WHERE deleted = 0 AND normalizedMerchant = :normalizedMerchant " +
-            "AND secretOwnerUid = :uid",
+        "SELECT m.id FROM merchant_mappings m WHERE m.normalizedMerchant IN " +
+            "(SELECT normalizedMerchant FROM transactions WHERE secretOwnerUid = :uid) " +
+            "AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.deleted = 0 " +
+            "AND t.normalizedMerchant = m.normalizedMerchant AND (t.secretOwnerUid IS NULL OR t.secretOwnerUid != :uid))",
     )
-    suspend fun countSecretForMerchant(normalizedMerchant: String, uid: String): Int
+    suspend fun mappingsOfSecrets(uid: String): List<String>
 
-    /** Live transactions with this merchant key that are not secret gifts of [uid]. */
+    /** Links, tombstones included, with a secret gift of [uid] (deleted or not) among their transactions. */
     @Query(
-        "SELECT COUNT(*) FROM transactions WHERE deleted = 0 AND normalizedMerchant = :normalizedMerchant " +
-            "AND (secretOwnerUid IS NULL OR secretOwnerUid != :uid)",
+        "SELECT DISTINCT l.id FROM transactions t CROSS JOIN reconciliation_links l " +
+            "WHERE t.secretOwnerUid = :uid AND instr(l.transactionIds, '\"' || t.id || '\"') > 0",
     )
-    suspend fun countOpenForMerchant(normalizedMerchant: String, uid: String): Int
+    suspend fun linksOfSecrets(uid: String): List<String>
 
-    /** How many of [ids] are secret gifts of [uid] (tombstones included). */
-    @Query("SELECT COUNT(*) FROM transactions WHERE id IN (:ids) AND secretOwnerUid = :uid")
-    suspend fun countSecretAmong(ids: List<String>, uid: String): Int
+    @Query("UPDATE merchant_mappings SET dirty = 1 WHERE dirty = 0 AND id IN (:ids)")
+    suspend fun markMappingsDirty(ids: List<String>)
+
+    @Query("UPDATE reconciliation_links SET dirty = 1 WHERE dirty = 0 AND id IN (:ids)")
+    suspend fun markLinksDirty(ids: List<String>)
 
     // Re-queue everything, for the first sync into a different household than the one the rows
     // were last pushed to. One statement per synced table (table name = SyncStore.collection).
