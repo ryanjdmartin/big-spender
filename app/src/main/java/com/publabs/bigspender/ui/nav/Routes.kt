@@ -30,12 +30,6 @@ object Routes {
     /** The log of linked transfers, card payments and reimbursements, each with an Undo. */
     const val LINKS = "more/links"
 
-    /**
-     * Screens that open over whichever tab is showing. Tapping a tab closes them first, so they
-     * never become part of a tab's remembered state.
-     */
-    val OVERLAYS: List<String> = listOf(INBOX, RULES, EXCLUSIONS, MERCHANTS, ACCOUNTS, CHAT, SETTINGS, LINKS)
-
     // Overview drill-down: one category's subcategories for a date range.
     const val OVERVIEW_CATEGORY = "overview/category/{categoryId}?from={from}&to={to}&kind={kind}"
     fun overviewCategory(categoryId: String, from: LocalDate, to: LocalDate, income: Boolean = false): String =

@@ -6,7 +6,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -15,6 +14,7 @@ import androidx.navigation.navArgument
 import com.publabs.bigspender.AppContainer
 import com.publabs.bigspender.ingest.SharedContent
 import com.publabs.bigspender.ui.nav.Routes
+import com.publabs.bigspender.ui.nav.switchTab
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /** Routes of the Import tab. All start with "import/" so the tab stays highlighted. */
@@ -60,10 +60,7 @@ fun NavGraphBuilder.importGraph(nav: NavHostController) {
         ReviewScreen(
             batchId = entry.arguments?.getString("batchId").orEmpty(),
             onBack = { nav.popBackStack() },
-            onViewTransactions = {
-                nav.popBackStack()
-                nav.switchTab(Routes.TRANSACTIONS)
-            },
+            onViewTransactions = { nav.switchTab(Routes.TRANSACTIONS) },
             onSettings = { nav.navigate(Routes.SETTINGS) },
             onColumns = { file -> nav.navigate(ImportRoutes.columns(entry.arguments?.getString("batchId").orEmpty(), file)) },
         )
@@ -83,7 +80,8 @@ fun NavGraphBuilder.importGraph(nav: NavHostController) {
             file = entry.arguments?.getInt("file")?.takeIf { it >= 0 },
             onBack = { nav.popBackStack() },
             // The import is staged again as a new batch; the Import screen opens its review when it is ready.
-            onStarted = { nav.popBackStack(ImportRoutes.HOME, inclusive = false) },
+            // It is not always below this one: the review may have been opened from the Inbox.
+            onStarted = { nav.switchTab(Routes.IMPORT) },
         )
     }
     composable(ImportRoutes.ETRANSFERS) { EtransferScreen(onBack = { nav.popBackStack() }, onSettings = { nav.navigate(Routes.SETTINGS) }) }
@@ -106,15 +104,6 @@ fun NavGraphBuilder.importGraph(nav: NavHostController) {
     }
 }
 
-/** Goes to a bottom tab the way tapping it does. */
-fun NavHostController.switchTab(route: String, restore: Boolean = true) {
-    navigate(route) {
-        popUpTo(graph.findStartDestination().id) { saveState = true }
-        launchSingleTop = true
-        restoreState = restore
-    }
-}
-
 /**
  * Navigation asked for from outside the composition (MainActivity, when another app shares
  * files). BigSpenderRoot hosts [PendingNavigationEffect], which performs it once.
@@ -134,7 +123,7 @@ fun PendingNavigationEffect(nav: NavHostController) {
             kotlinx.coroutines.delay(50)
         }
         if (AppNavRequests.pendingTab.compareAndSet(route, null)) {
-            runCatching { nav.switchTab(route, restore = false) }
+            runCatching { nav.switchTab(route) }
         }
     }
 }

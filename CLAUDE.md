@@ -30,6 +30,7 @@ The thing that killed previous attempts was data entry, so every design choice f
   newer releases need compileSdk 37 and only platforms 35/36 are installed (`checkDebugAarMetadata` fails otherwise).
 - Unit tests are JVM tests in `app/src/test`. Anything touching Room runs under Robolectric with the in-memory
   database (`RepositoryTest` is the pattern: `AppContainer(context, AppDatabase.inMemory(context))`).
+- Which screen follows which is tested on the whole app: `testutil/AppDriver` opens it and taps, `TabNavigationTest` is the pattern.
 
 ## Releases and updates
 
@@ -53,8 +54,10 @@ The thing that killed previous attempts was data entry, so every design choice f
 
 Navigation: four bottom tabs (Overview, Transactions, Import, Categories). `TabActions` puts the assistant, the Inbox and a
 three-dot menu (rules, merchants, exclusions, links log, accounts, settings) at the top right of each tab screen. Those open
-over the current tab (`Routes.OVERLAYS`) and a tab tap closes them first. The Inbox holds only things needing a decision;
-links applied automatically are listed under the menu's Transfers & payments.
+over the current tab and a tab tap closes them. The Inbox holds only things needing a decision;
+links applied automatically are listed under the menu's Transfers & payments. Whatever leads to a tab, the bottom bar or a
+button on a screen, goes through `switchTab` (`ui/nav/TabNavigation.kt`), which closes everything and restores nothing. Popping
+back to a tab is no substitute: a screen opened from the Inbox may have another tab below it.
 
 ## Core concepts
 

@@ -22,7 +22,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hierarchy
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
@@ -35,6 +34,7 @@ import com.publabs.bigspender.ui.inbox.inboxBadgeCount
 import com.publabs.bigspender.ui.inbox.inboxGraph
 import com.publabs.bigspender.ui.manage.manageGraph
 import com.publabs.bigspender.ui.nav.Routes
+import com.publabs.bigspender.ui.nav.switchTab
 import com.publabs.bigspender.ui.overview.overviewGraph
 import com.publabs.bigspender.ui.settings.settingsGraph
 import com.publabs.bigspender.ui.transactions.transactionsGraph
@@ -84,16 +84,8 @@ fun BigSpenderRoot() {
                     } == true
                     NavigationBarItem(
                         selected = selected,
-                        onClick = {
-                            // The Inbox and the menu's screens sit on top of a tab; close them.
-                            Routes.OVERLAYS.forEach { navController.popBackStack(it, inclusive = true) }
-                            // A tab always opens on its top screen, also when it is already showing
-                            // (which closes a drill-down), so nothing is saved or restored.
-                            navController.navigate(tab.route) {
-                                popUpTo(navController.graph.findStartDestination().id)
-                                launchSingleTop = true
-                            }
-                        },
+                        // Also when it is already showing, which closes a drill-down.
+                        onClick = { navController.switchTab(tab.route) },
                         icon = { Icon(tab.icon, contentDescription = null) },
                         label = { Text(tab.label, maxLines = 1) },
                     )
