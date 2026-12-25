@@ -27,6 +27,7 @@ interface SyncMaintenanceDao {
     @Query("DELETE FROM transaction_splits WHERE id = :id")
     suspend fun purgeSplit(id: String)
 
+    /** The merchant mapping, if there is one, of the merchant that a transaction is from. */
     @Query(
         "SELECT m.id FROM merchant_mappings m JOIN transactions t ON t.normalizedMerchant = m.normalizedMerchant " +
             "WHERE t.id = :transactionId",
@@ -44,12 +45,11 @@ interface SyncMaintenanceDao {
     suspend fun purgeLink(id: String)
 
     /**
-     * Physically removes a transaction and its splits (tombstoned ones too), and what was learned
-     * from it alone. (The stub of the mapping may have come first, while the transaction was here.)
+     * Physically removes a transaction and its splits (tombstoned ones too), and the merchant
+     * [mapping] if nothing else here is from that merchant.
      */
     @Transaction
-    suspend fun purgeTransaction(id: String) {
-        val mapping = mappingOf(id)
+    suspend fun purgeTransaction(id: String, mapping: String?) {
         purgeSplitsOf(id)
         purgeTransactionRow(id)
         if (mapping != null) purgeMapping(mapping)
@@ -73,6 +73,15 @@ interface SyncMaintenanceDao {
             "AND t.normalizedMerchant = m.normalizedMerchant AND (t.secretOwnerUid IS NULL OR t.secretOwnerUid != :uid))",
     )
     suspend fun mappingsOfSecrets(uid: String): List<String>
+
+    /** Unsent merchant mappings that no live transaction in the open is from, while [uid] hides anything. */
+    @Query(
+        "SELECT m.id FROM merchant_mappings m WHERE m.dirty = 1 " +
+            "AND EXISTS (SELECT 1 FROM transactions WHERE secretOwnerUid = :uid) " +
+            "AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.deleted = 0 " +
+            "AND t.normalizedMerchant = m.normalizedMerchant AND (t.secretOwnerUid IS NULL OR t.secretOwnerUid != :uid))",
+    )
+    suspend fun unplacedMappings(uid: String): List<String>
 
     /** Links, tombstones included, with a secret gift of [uid] (deleted or not) among their transactions. */
     @Query(

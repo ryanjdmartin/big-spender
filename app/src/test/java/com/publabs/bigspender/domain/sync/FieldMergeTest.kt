@@ -234,6 +234,17 @@ class FieldMergeTest {
     }
 
     @Test
+    fun `the clock an older build gave an empty object does not go back and forth`() {
+        val old = Row(extras(), mapOf("extras" to t(5)))
+        val new = unset.write(t(4, "b"), "token" to "T4")
+        val both = merged(old, new)
+        assertEquals(extras("token" to "T4"), both.fields)
+        // The older build compares only this clock. Were it older than its own, it would send its row again.
+        assertEquals(t(5), both.clocks["extras"])
+        assertFalse(mergeFields(both.fields, both.clocks, both.fields, both.clocks).run { localChanged || remoteNeedsUpdate })
+    }
+
+    @Test
     fun `a write that changes nothing is none, and one over nothing stamps every field`() {
         val row = unset.write(t(1), "token" to "T1")
         assertNull(stampWrite(row.fields, row.clocks, extras("token" to "T1")) { error("no clock needed") })

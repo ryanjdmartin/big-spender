@@ -16,7 +16,9 @@ import com.publabs.bigspender.data.entity.MerchantMapping
 import com.publabs.bigspender.data.entity.Subcategory
 import com.publabs.bigspender.data.model.CategoryKind
 import com.publabs.bigspender.data.model.MappingSource
+import com.publabs.bigspender.domain.sync.FieldClocks
 import com.publabs.bigspender.domain.sync.HlcClock
+import com.publabs.bigspender.domain.sync.SyncMeta
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
@@ -171,6 +173,21 @@ class SettingsRepository(
 
     /** A phone that saves something here before it joins the household must not bring blank keys along. */
     override fun unsaved(id: String): HouseholdSettings = HouseholdSettings()
+
+    /**
+     * Builds up to 13 did bring them along: their first save gave every field its clock. A field that
+     * still has the default value and that clock (`deleted` keeps it, nothing else ever sets it) is
+     * one nobody chose.
+     */
+    override suspend fun beforeJoining(): Unit = tx.run {
+        val row = getRaw(HouseholdSettings.ID) ?: return@run
+        val clocks = FieldClocks.parse(row.fieldClocks)
+        val firstSave = clocks[SyncMeta.DELETED] ?: return@run
+        val fields = codec.dataFields(row)
+        val defaults = codec.dataFields(HouseholdSettings())
+        val chosen = clocks.filterNot { (field, clock) -> clock == firstSave && fields[field] == defaults[field] }
+        dao.upsertAll(listOf(codec.assemble(row.id, fields, chosen, row.updatedAt, dirty = true)))
+    }
 
     /** Read-modify-write of the settings row, creating it on first use. */
     suspend fun save(transform: (HouseholdSettings) -> HouseholdSettings): HouseholdSettings = tx.run {

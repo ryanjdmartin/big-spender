@@ -3,9 +3,11 @@ package com.publabs.bigspender.sync
 import android.util.Log
 import com.publabs.bigspender.data.dao.SyncMaintenanceDao
 import com.publabs.bigspender.data.repo.TransactionRepository
+import com.publabs.bigspender.domain.sync.SyncMeta
 import com.publabs.bigspender.domain.sync.SyncStore
 import com.publabs.bigspender.domain.sync.SyncedEntity
 import com.publabs.bigspender.sync.SyncDocs.PushOutcome
+import com.publabs.bigspender.sync.SyncDocs.Telltale
 import java.time.LocalDate
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -49,7 +51,7 @@ import kotlinx.serialization.json.JsonObject
  * (`SyncedRepository.applyRemote` feeds the remote HLCs to the device clock.)
  *
  * Secret gifts are described in [SyncDocs], along with the learned merchants and links that would
- * give one away. Those are kept off the server, or taken back from it, by [withhold].
+ * give one away. [telltaleRows] works out which ones those are, at every push.
  *
  * Nothing here deletes local data when sync stops: signing out only ends the session.
  */
@@ -105,8 +107,11 @@ class FirestoreSyncEngine(
     private val pushRequests = Channel<Unit>(Channel.CONFLATED)
     private val retryNow = Channel<Unit>(Channel.CONFLATED)
 
-    /** By collection, the telltale rows known to be off the server ([withhold]). Guarded by [applyMutex]. */
-    private val withheld = HashMap<String, MutableSet<String>>()
+    /** What a telltale row was like when a push withheld it: as long as it is, it needs no other push. */
+    private data class Held(val telltale: Telltale, val fieldClocks: String)
+
+    /** By collection and row id, what this session has withheld. Those rows stay dirty. Guarded by [applyMutex]. */
+    private val withheld = HashMap<String, HashMap<String, Held>>()
 
     private var job: Job? = null
     private val busy = AtomicInteger(0)
@@ -235,6 +240,7 @@ class FirestoreSyncEngine(
         applyMutex.withLock { withheld.clear() }
         val last = prefs.getString(KEY_LAST_HOUSEHOLD)
         if (last == current.householdId) return
+        for (store in stores) store.beforeJoining()
         if (last != null) localDao.markEverythingDirty()
         prefs.putString(KEY_LAST_HOUSEHOLD, current.householdId)
     }
@@ -249,8 +255,11 @@ class FirestoreSyncEngine(
 
     private fun collectionsOf(store: SyncStore<*>): List<RemoteCollection> = buildList {
         add(RemoteCollection(RemoteScope.SHARED, store.collection))
-        if (store.collection in SyncDocs.SECRET_CAPABLE) add(RemoteCollection(RemoteScope.PRIVATE, store.collection))
+        if (hideable(store.collection)) add(RemoteCollection(RemoteScope.PRIVATE, store.collection))
     }
+
+    /** Rows of the collection can be in a user's private collection, with a stub in the shared one. */
+    private fun hideable(collection: String) = collection in SyncDocs.SECRET_CAPABLE || collection in SyncDocs.TELLTALE
 
     // ---- push ------------------------------------------------------------------------------------
 
@@ -294,8 +303,11 @@ class FirestoreSyncEngine(
 
     private suspend fun <T : SyncedEntity> pushStore(current: SyncSession, store: SyncStore<T>) {
         val collection = store.collection
-        val telltale = if (collection in SyncDocs.TELLTALE) withhold(current, store) else emptySet()
-        val dirty = store.getDirty().filterNot { it.id in telltale }
+        val telltale = telltaleRows(collection, current.uid)
+        val held = applyMutex.withLock {
+            withheld.getOrPut(collection, ::HashMap).also { it.keys.retainAll(telltale.keys) }.toMap()
+        }
+        val dirty = store.getDirty().filterNot { it.id in held && held[it.id] == Held(telltale.getValue(it.id), it.fieldClocks) }
         if (dirty.isEmpty()) return
 
         if (collection == SyncDocs.TRANSACTIONS) {
@@ -326,6 +338,7 @@ class FirestoreSyncEngine(
                             local = row,
                             uid = current.uid,
                             parentSecretOwner = parentOwners[SyncDocs.string(row, SyncDocs.TRANSACTION_ID)],
+                            telltale = telltale[idOf(row)] ?: Telltale.NO,
                             now = stamp,
                             read = read,
                         )
@@ -338,7 +351,19 @@ class FirestoreSyncEngine(
                     when (val outcome = outcomes[index]) {
                         is PushOutcome.Synced ->
                             if (store.applyRemoteJson(outcome.merged).localChanged) onRemoteChange(collection)
-                        PushOutcome.PurgeLocal -> purge(collection, SyncDocs.string(row, "id").orEmpty())
+                        is PushOutcome.Withheld -> {
+                            val id = idOf(row)
+                            var clocks = SyncDocs.string(row, SyncMeta.FIELD_CLOCKS)
+                            if (outcome.merged != row) {
+                                val result = store.applyRemoteJson(outcome.merged)
+                                if (result.localChanged) onRemoteChange(collection)
+                                markDirty(collection, listOf(id))
+                                // Edited here in the meantime: that has yet to be pushed.
+                                clocks = result.merged.fieldClocks.takeUnless { result.remoteNeedsUpdate }
+                            }
+                            if (clocks != null) withheld.getOrPut(collection, ::HashMap)[id] = Held(telltale.getValue(id), clocks)
+                        }
+                        PushOutcome.PurgeLocal -> purge(current, collection, idOf(row))
                         PushOutcome.Skipped -> Unit
                     }
                 }
@@ -346,53 +371,34 @@ class FirestoreSyncEngine(
         }
     }
 
+    private fun idOf(row: JsonObject): String = SyncDocs.string(row, SyncMeta.ID).orEmpty()
+
     /**
-     * The rows of [store] that would give a secret gift of this user away, which a push must leave out:
+     * The rows that would, or may, give a secret gift of this user away:
      *  - a merchant mapping whose merchant appears only on this user's secret transactions
      *    ("Tiffany -> Gifts" in the partner's merchant index);
      *  - a reconciliation link that involves one of them (its `reason` is free text that may quote
      *    the amount).
-     *
-     * One that is on the server, because it was shared before the transaction was hidden, is
-     * replaced with a stub there. They are kept dirty, so they go out with the first push after the reveal.
+     * The certain ones are marked dirty: one that was shared before the transaction was hidden has
+     * to be taken back by the push, and all of them have to go out after the reveal.
      */
-    private suspend fun <T : SyncedEntity> withhold(current: SyncSession, store: SyncStore<T>): Set<String> {
-        val collection = store.collection
-        val telltale = telltaleRows(collection, current.uid)
-        applyMutex.withLock {
-            val done = withheld.getOrPut(collection) { HashSet() }
-            done.retainAll(telltale)
-            for (ids in (telltale - done).chunked(config.pushBatchSize)) {
-                markDirty(collection, ids)
-                val stamp = now()
-                val displaced = current.remote.transact { read ->
-                    val shared = ids.map { DocRef(RemoteCollection(RemoteScope.SHARED, collection), it) }
-                        .mapNotNull { ref -> read(ref)?.let { ref to it } }
-                        .filter { (_, doc) -> SyncDocs.givesAway(doc, current.uid) }
-                    TxResult(
-                        shared.associate { (ref, _) -> ref to SyncDocs.stub(ref.id, current.uid, stamp) },
-                        shared.map { (_, doc) -> doc },
-                    )
-                }
-                // Keep what the partner had changed. Merging it in marks the rows clean.
-                for (doc in displaced) if (store.applyRemoteJson(doc).localChanged) onRemoteChange(collection)
-                markDirty(collection, ids)
-                done += ids
-            }
+    private suspend fun telltaleRows(collection: String, uid: String): Map<String, Telltale> {
+        val certain = when (collection) {
+            SyncDocs.MERCHANT_MAPPINGS -> localDao.mappingsOfSecrets(uid)
+            SyncDocs.RECONCILIATION_LINKS -> localDao.linksOfSecrets(uid)
+            else -> return emptyMap()
         }
-        return telltale
+        markDirty(collection, certain)
+        val possible = if (collection == SyncDocs.MERCHANT_MAPPINGS) localDao.unplacedMappings(uid) else emptyList()
+        return possible.associateWith { Telltale.MAYBE } + certain.associateWith { Telltale.YES }
     }
 
-    private suspend fun telltaleRows(collection: String, uid: String): Set<String> = when (collection) {
-        SyncDocs.MERCHANT_MAPPINGS -> localDao.mappingsOfSecrets(uid)
-        SyncDocs.RECONCILIATION_LINKS -> localDao.linksOfSecrets(uid)
-        else -> emptyList()
-    }.toSet()
-
     private suspend fun markDirty(collection: String, ids: List<String>) {
-        when (collection) {
-            SyncDocs.MERCHANT_MAPPINGS -> localDao.markMappingsDirty(ids)
-            SyncDocs.RECONCILIATION_LINKS -> localDao.markLinksDirty(ids)
+        for (some in ids.chunked(MAX_SQL_ARGUMENTS)) {
+            when (collection) {
+                SyncDocs.MERCHANT_MAPPINGS -> localDao.markMappingsDirty(some)
+                SyncDocs.RECONCILIATION_LINKS -> localDao.markLinksDirty(some)
+            }
         }
     }
 
@@ -460,11 +466,10 @@ class FirestoreSyncEngine(
         doc: RemoteDoc,
     ): Boolean {
         val shared = collection.scope == RemoteScope.SHARED
-        val hideable = collection.name in SyncDocs.SECRET_CAPABLE || collection.name in SyncDocs.TELLTALE
-        if (shared && hideable && SyncDocs.hidesRow(doc.data)) {
+        if (shared && hideable(collection.name) && SyncDocs.hidesRow(doc.data)) {
             // Hidden by the partner: this phone must not keep the row. Hidden by this user: the
-            // private collection or, for a telltale row, this phone holds it; nothing to do.
-            if (SyncDocs.secretOwner(doc.data) != current.uid) purge(collection.name, doc.id)
+            // private collection holds the row, nothing to do.
+            if (SyncDocs.secretOwner(doc.data) != current.uid) purge(current, collection.name, doc.id)
             return false
         }
 
@@ -474,7 +479,7 @@ class FirestoreSyncEngine(
 
         // The partner's phone put a row on the server that this one was withholding (they raced):
         // the next push takes it back again.
-        if (shared && withheld[collection.name]?.remove(doc.id) == true) needsPush = true
+        if (shared && withheld[collection.name]?.remove(doc.id) != null) needsPush = true
 
         if (shared && collection.name == SyncDocs.TRANSACTION_SPLITS) {
             // The partner added or edited a split of a transaction this user has since made secret
@@ -488,14 +493,32 @@ class FirestoreSyncEngine(
         return needsPush
     }
 
-    private suspend fun purge(collection: String, id: String) {
+    private suspend fun purge(current: SyncSession, collection: String, id: String) {
         if (id.isEmpty()) return
         when (collection) {
-            SyncDocs.TRANSACTIONS -> localDao.purgeTransaction(id)
+            SyncDocs.TRANSACTIONS -> {
+                // What was learned from it alone goes too, unless the household still shares that.
+                // (A stub of the mapping may have come first, while the transaction was here.)
+                val mapping = localDao.mappingOf(id)?.takeUnless { isShared(current, SyncDocs.MERCHANT_MAPPINGS, it) }
+                localDao.purgeTransaction(id, mapping)
+            }
             SyncDocs.TRANSACTION_SPLITS -> localDao.purgeSplit(id)
             SyncDocs.MERCHANT_MAPPINGS -> localDao.purgeMapping(id)
             SyncDocs.RECONCILIATION_LINKS -> localDao.purgeLink(id)
         }
+    }
+
+    /** Whether the server has the row in the open. When it does not answer, that counts as no. */
+    private suspend fun isShared(current: SyncSession, collection: String, id: String): Boolean = try {
+        current.remote.transact { read ->
+            val doc = read(DocRef(RemoteCollection(RemoteScope.SHARED, collection), id))
+            TxResult(emptyMap(), doc != null && !SyncDocs.hidesRow(doc))
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Could not look up $collection/$id", e)
+        false
     }
 
     // ---- bookkeeping -----------------------------------------------------------------------------
@@ -541,5 +564,8 @@ class FirestoreSyncEngine(
         const val TAG = "SyncEngine"
         const val KEY_LAST_SYNC = "lastSyncAt"
         const val KEY_LAST_HOUSEHOLD = "lastHouseholdId"
+
+        /** Older Android versions take at most 999 arguments in one statement. */
+        const val MAX_SQL_ARGUMENTS = 500
     }
 }

@@ -161,9 +161,12 @@ private fun openKeyed(fields: Map<String, JsonElement>, clocks: Map<String, Hlc>
         val entries = own.mapValues { JsonNull } + objectIn(fields.getValue(name)).mapKeys { "$name.${it.key}" }
         openFields[name] = EMPTY_OBJECT
         openFields += entries
-        // Builds up to 13 write the field as one value: then all of it is as new as that write.
+        // Builds up to 13 write the field as one value: then all of it is as new as that write. An
+        // empty one keeps the clock itself, or such a build and this one would send it back and forth.
         val whole = openClocks.remove(name)
-        if (whole != null && own.values.none { it >= whole }) entries.keys.forEach { openClocks[it] = whole }
+        if (whole != null && own.values.none { it >= whole }) {
+            entries.keys.ifEmpty { setOf(name) }.forEach { openClocks[it] = whole }
+        }
     }
     return Fields(openFields, openClocks)
 }
@@ -182,7 +185,7 @@ private fun closeKeyed(fields: Map<String, JsonElement>, clocks: Map<String, Hlc
         closedFields.keys.removeAll(entries.keys)
         val kept = entries.filterValues { it !is JsonNull }.mapKeys { it.key.removePrefix("$name.") }
         closedFields[name] = JsonPrimitive(JsonObject(kept.toSortedMap()).toString())
-        val newest = entries.keys.mapNotNull(clocks::get).maxOrNull()
+        val newest = (entries.keys + name).mapNotNull(clocks::get).maxOrNull()
         if (newest == null) closedClocks.remove(name) else closedClocks[name] = newest
     }
     return Fields(closedFields, closedClocks)

@@ -26,6 +26,9 @@ interface SyncStore<T : SyncedEntity> {
 
     val codec: SyncCodec<T>
 
+    /** This phone has joined a household and is about to send it its rows for the first time. */
+    suspend fun beforeJoining() = Unit
+
     /** Rows with unpushed changes, tombstones included. */
     suspend fun getDirty(): List<T>
 

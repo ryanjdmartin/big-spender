@@ -165,21 +165,22 @@ class NotificationIngestor(
             provisional = true,
         )
         emitted.tryEmit(candidate)
-        return pipeline.addDirect(candidate, SourceType.NOTIFICATION, sharedIds = idsFor(candidate))
+        return pipeline.addDirect(candidate, SourceType.NOTIFICATION, sharedIds = idsFor(candidate, parsed.last4))
     }
 
     /**
      * The ids under which the other phone may have added this alert's transaction, the one to add
-     * it under first. An id is made from what the alert says, plus a number that keeps equal
-     * purchases on one day apart: each alert this phone captures takes the next number.
+     * it under first. An id is made from what the alert says, the digits of the [card] included (two
+     * people can pay the same fare on one day), plus a number that keeps equal purchases on one day
+     * apart: each alert this phone captures takes the next number.
      *
-     * A phone that was off can get an alert the next day and would date it a day late, so the
-     * days around it are looked at too, for a transaction that no alert on this phone accounts for.
+     * A phone that was off can get an alert the next day and would date it a day late, so the day
+     * before is looked at too, for a transaction that no alert on this phone accounts for.
      */
-    private suspend fun idsFor(candidate: CandidateTransaction): List<String> {
+    private suspend fun idsFor(candidate: CandidateTransaction, card: String?): List<String> {
         val merchant = MerchantNormalizer.normalize(candidate.rawDescription).key
-        val what = "${candidate.accountId}/${candidate.direction}/${candidate.amountCents}/$merchant"
-        return listOf(candidate.date, candidate.date.minusDays(1), candidate.date.plusDays(1)).map { day ->
+        val what = "${candidate.accountId}/${card.orEmpty()}/${candidate.direction}/${candidate.amountCents}/$merchant"
+        return listOf(candidate.date, candidate.date.minusDays(1)).map { day ->
             var number = 0
             var id: String
             do id = Uuid5.of("alert:$what/$day/${number++}") while (notifications.hasTransaction(id))

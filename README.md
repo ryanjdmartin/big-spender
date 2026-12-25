@@ -203,10 +203,9 @@ stops sync and leaves the data on the phone.
 
 - `households/{hid}/{table}/{rowId}`: one document per row, the same JSON the app keeps locally plus
   `_serverTime` and `_node`. Conflicts merge per field by hybrid logical clock; deletes are tombstones.
-- `households/{hid}/private/{uid}/transactions|transaction_splits/{rowId}`: secret gifts. Only that
-  user can read them (enforced by the rules, not by the app). If the partner already had the
-  transaction, the shared document is replaced by a stub without details and the partner's phone
-  deletes its copy. The learned merchant and any links that would give it away are held back, or
-  taken back, in the same way. Revealing (by hand, or when the reveal date arrives and the owner's
-  phone next runs the app) moves it back to the shared collection.
+- `households/{hid}/private/{uid}/{table}/{rowId}`: secret gifts with their splits, and the learned
+  merchants and links that would give them away. Only that user can read them (enforced by the rules,
+  not by the app). If the partner already had a row, the shared document is replaced by a stub
+  without details and the partner's phone deletes its copy. Revealing (by hand, or when the reveal
+  date arrives and the owner's phone next runs the app) moves it all back to the shared collections.
 - `users/{uid}` points at the household; `invites/{code}` lets a partner find it.

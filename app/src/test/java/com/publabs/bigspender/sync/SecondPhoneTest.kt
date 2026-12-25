@@ -5,12 +5,14 @@ import androidx.test.core.app.ApplicationProvider
 import com.publabs.bigspender.AppContainer
 import com.publabs.bigspender.ai.AiServices
 import com.publabs.bigspender.data.AppDatabase
+import com.publabs.bigspender.data.entity.HouseholdSettings
 import com.publabs.bigspender.data.entity.Transaction
 import com.publabs.bigspender.data.model.CategoryKind
 import com.publabs.bigspender.data.model.CategorySource
 import com.publabs.bigspender.data.model.LinkStatus
 import com.publabs.bigspender.data.model.TransactionFilter
 import com.publabs.bigspender.data.seed.SeedData
+import com.publabs.bigspender.domain.sync.Hlc
 import com.publabs.bigspender.ingest.CsvMappingStore
 import com.publabs.bigspender.ingest.SourceDocument
 import com.publabs.bigspender.ingest.notification.CaptureResult
@@ -80,6 +82,15 @@ class SecondPhoneTest {
             NotificationIngestor(app.accounts, app.notifications, app.importPipeline, zone = { ZoneOffset.UTC }, now = { noon })
 
         suspend fun sync() = engine.syncOnce(session.value!!)
+
+        /** A first save of the settings by a build up to 13: every field got the clock of that save. */
+        suspend fun saveSettingsLikeBuild13(settings: HouseholdSettings) {
+            val codec = app.settings.codec
+            val fields = codec.dataFields(settings)
+            val stamp = Hlc(System.currentTimeMillis(), 0, app.nodeId)
+            val row = codec.assemble(settings.id, fields, fields.keys.associateWith { stamp }, stamp.wallMs, dirty = true)
+            db.householdSettingsDao().upsertAll(listOf(row))
+        }
 
         suspend fun rows(): List<Transaction> = app.transactions.query(TransactionFilter())
 
@@ -167,6 +178,22 @@ class SecondPhoneTest {
         }
     }
 
+    @Test
+    fun `nor does what an older build saved, once the phone is updated and joins`() = runBlocking<Unit> {
+        a.app.settings.setClaudeApiKey("made-up-key")
+        a.app.updater.saveToken("made-up-token")
+        a.sync()
+        later()
+        b.saveSettingsLikeBuild13(HouseholdSettings(claudeModelFast = "made-up-model"))
+        syncBoth()
+        for (phone in listOf(a, b)) {
+            val settings = phone.app.settings.get()
+            assertEquals("made-up-key", settings.claudeApiKey)
+            assertEquals("made-up-token", AppUpdater.tokenFrom(settings.extras))
+            assertEquals("made-up-model", settings.claudeModelFast)
+        }
+    }
+
     // ---- the same alert on both phones -----------------------------------------------------------
 
     @Test
@@ -205,6 +232,15 @@ class SecondPhoneTest {
         for (phone in listOf(a, b)) phone.alert(td, purchase, noon + 24 * 60 * minute)
         syncBoth()
         for (phone in listOf(a, b)) assertEquals(listOf(day, day, day.plusDays(1)), phone.rows().map { it.date }.sorted())
+    }
+
+    @Test
+    fun `equal purchases with two cards stay apart when each phone is alerted about its own`() = runBlocking<Unit> {
+        a.alert(td, "A purchase of \$3.30 was made at SOME TRANSIT on your card ending in 1111")
+        syncBoth()
+        b.alert(td, "A purchase of \$3.30 was made at SOME TRANSIT on your card ending in 2222")
+        syncBoth()
+        for (phone in listOf(a, b)) assertEquals(2, phone.rows().size)
     }
 
     @Test
@@ -257,6 +293,29 @@ class SecondPhoneTest {
         assertTrue(b.app.merchantMappings.getAll().isEmpty())
         assertFalse(backend.sharedDump().contains("SOME SHOP", ignoreCase = true))
         assertEquals("uid-a", a.rows().single().secretOwnerUid)
+    }
+
+    @Test
+    fun `a gift whose statement names the shop differently stays hidden under both names`() = runBlocking<Unit> {
+        val gift = a.alert(td, purchase)
+        a.app.categorization.setManualCategory(gift.id, grocery)
+        a.app.transactions.markSecret(gift.id, "uid-a")
+        syncBoth()
+        a.importCsv(
+            """
+            03/02/2026,SOME SHOP JEWELLERS,25.00,,975.00
+            03/02/2026,OTHER PLACE,10.00,,965.00
+            03/03/2026,THIRD PLACE,11.00,,954.00
+            03/03/2026,PAY ACME,,100.00,1054.00
+            """,
+        )
+        val row = a.app.transactions.get(gift.id)!!
+        assertFalse(row.provisional)
+        assertFalse(row.normalizedMerchant == gift.normalizedMerchant)
+        syncBoth()
+        assertEquals(3, b.rows().size)
+        assertTrue(b.app.merchantMappings.getAll().isEmpty())
+        assertFalse(backend.sharedDump().contains("SOME SHOP", ignoreCase = true))
     }
 
     // ---- the same link on both phones ------------------------------------------------------------

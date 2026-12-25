@@ -10,6 +10,7 @@ import com.publabs.bigspender.data.model.DetectedBy
 import com.publabs.bigspender.data.model.Direction
 import com.publabs.bigspender.data.model.LinkStatus
 import com.publabs.bigspender.data.model.LinkType
+import com.publabs.bigspender.data.model.MappingSource
 import com.publabs.bigspender.data.repo.SplitPart
 import com.publabs.bigspender.data.seed.SeedData
 import java.time.LocalDate
@@ -388,7 +389,7 @@ class SyncEngineTest {
     }
 
     @Test
-    fun `a lesson the partner had not synced yet goes with the hidden row`() = runBlocking {
+    fun `a lesson the partner had not synced yet is taken back as well`() = runBlocking {
         val id = a.transactions.upsert(purchase("SPARKLE JEWELLERS")).id
         syncBoth()
         tick()
@@ -399,12 +400,151 @@ class SyncEngineTest {
 
         b.sync() // uploads the lesson before it learns that the row is hidden
         assertNull(b.transactions.getRaw(id))
-        assertNull(b.merchantMappings.getRaw(sparkleLesson))
         a.sync()
         assertFalse(backend.sharedDump().contains("SPARKLE"))
         b.sync()
         assertNull(b.merchantMappings.getRaw(sparkleLesson))
         assertEquals(0, b.dirtyCount())
+        assertEquals("B's lesson is kept for later", grocery, a.merchantMappings.lookup("SPARKLE JEWELLERS")?.subcategoryId)
+    }
+
+    @Test
+    fun `what the partner had just changed about a lesson is kept when it is taken back`() = runBlocking {
+        val id = giftOnA()
+        syncBoth()
+        tick()
+        b.merchantMappings.learn("SPARKLE JEWELLERS", restaurant, MappingSource.MANUAL)
+        b.sync()
+        tick()
+        a.transactions.markSecret(id, a.uid)
+        a.sync() // pushes before it pulls
+        assertFalse(backend.sharedDump().contains("SPARKLE"))
+        assertEquals(restaurant, a.merchantMappings.lookup("SPARKLE JEWELLERS")?.subcategoryId)
+        tick()
+        a.transactions.reveal(id)
+        syncBoth()
+        assertEquals(restaurant, b.merchantMappings.lookup("SPARKLE JEWELLERS")?.subcategoryId)
+    }
+
+    @Test
+    fun `a new merchant without a purchase in the open waits while something is hidden`() = runBlocking {
+        a.merchantMappings.learn("OLD SHOP", grocery, MappingSource.MANUAL)
+        syncBoth()
+        tick()
+        val id = giftOnA()
+        a.transactions.markSecret(id, a.uid)
+        a.merchantMappings.learn("OLD SHOP", restaurant, MappingSource.MANUAL) // no news, so it does not wait
+        // Claude names the shop of a statement row that is still being reviewed, the way the statement does.
+        a.merchantMappings.learn("SPARKLE JEWELLERS TORONTO", grocery, MappingSource.AI)
+        syncBoth()
+        assertFalse(backend.sharedDump().contains("SPARKLE"))
+
+        // The statement then gives the gift that name. Neither name is the partner's business.
+        tick()
+        a.transactions.update(id) { it.copy(normalizedMerchant = "SPARKLE JEWELLERS TORONTO") }
+        syncBoth()
+        assertFalse(backend.sharedDump().contains("SPARKLE"))
+        assertEquals(mapOf("OLD SHOP" to restaurant), b.merchantMappings.getAll().associate { it.normalizedMerchant to it.subcategoryId })
+        val writes = backend.writeCount
+        syncBoth()
+        assertEquals("nothing left to hold back", writes, backend.writeCount)
+
+        // A merchant with a purchase in the open does not wait.
+        tick()
+        val open = a.transactions.upsert(purchase("CORNER MARKET", 1_200)).id
+        a.transactions.setCategory(open, grocery, CategorySource.MANUAL)
+        syncBoth()
+        assertEquals(setOf("CORNER MARKET", "OLD SHOP"), b.merchantMappings.getAll().map { it.normalizedMerchant }.toSet())
+
+        tick()
+        a.transactions.reveal(id)
+        syncBoth()
+        assertEquals(
+            setOf("CORNER MARKET", "OLD SHOP", "SPARKLE JEWELLERS", "SPARKLE JEWELLERS TORONTO"),
+            b.merchantMappings.getAll().map { it.normalizedMerchant }.toSet(),
+        )
+        assertEquals(0, a.dirtyCount())
+        assertTrue(backend.private(a.uid, "merchant_mappings").isEmpty())
+    }
+
+    @Test
+    fun `hiding one purchase does not take the lesson away from the partner when another follows`() = runBlocking {
+        val id = giftOnA()
+        syncBoth()
+        tick()
+        a.transactions.markSecret(id, a.uid)
+        val next = a.transactions.upsert(purchase("SPARKLE JEWELLERS", 1_500)).id // before B syncs again
+        syncBoth()
+        assertNull(b.transactions.getRaw(id))
+        assertNotNull(b.transactions.get(next))
+        assertEquals(grocery, b.merchantMappings.lookup("SPARKLE JEWELLERS")?.subcategoryId)
+    }
+
+    @Test
+    fun `a shop where both have hidden something is shared again after one reveal`() = runBlocking {
+        val gift = giftOnA()
+        val other = b.transactions.upsert(purchase("SPARKLE JEWELLERS", 1_500)).id
+        syncBoth()
+        tick()
+        a.transactions.markSecret(gift, a.uid)
+        syncBoth()
+        assertNotNull("B's purchase is in the open", b.merchantMappings.lookup("SPARKLE JEWELLERS"))
+        tick()
+        b.transactions.markSecret(other, b.uid)
+        b.sync()
+        syncBoth()
+        assertFalse(backend.sharedDump().contains("SPARKLE"))
+        for (phone in listOf(a, b)) {
+            assertNotNull(phone.merchantMappings.lookup("SPARKLE JEWELLERS"))
+            assertTrue(backend.private(phone.uid, "merchant_mappings").containsKey(sparkleLesson))
+        }
+
+        tick()
+        a.transactions.reveal(gift) // the stub is B's
+        syncBoth()
+        syncBoth()
+        assertEquals(grocery, SyncDocs.string(backend.shared("merchant_mappings").getValue(sparkleLesson), "subcategoryId"))
+        assertFalse(backend.shared("transactions").getValue(other).toString().contains("SPARKLE"))
+        for (phone in listOf(a, b)) {
+            assertEquals(grocery, phone.merchantMappings.lookup("SPARKLE JEWELLERS")?.subcategoryId)
+            assertEquals(0, phone.dirtyCount())
+        }
+    }
+
+    @Test
+    fun `a new phone of the owner gets back what belongs to a hidden gift`() = runBlocking {
+        val id = giftOnA()
+        val other = a.transactions.upsert(purchase("CORNER MARKET", 1_200)).id
+        val link = a.reconciliation.link(
+            LinkType.REIMBURSEMENT, listOf(id, other), LinkStatus.AUTO_APPLIED, 0.9f,
+            "Refund of 987.65 from SPARKLE JEWELLERS", DetectedBy.RULE,
+        ).id
+        syncBoth()
+        tick()
+        a.transactions.markSecret(id, a.uid)
+        syncBoth()
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val replacement = TestDevice(context, backend, a.uid, "nodeC", time::get) { today }
+        try {
+            replacement.sync()
+            assertEquals(a.uid, replacement.transactions.get(id)?.secretOwnerUid)
+            assertEquals(grocery, replacement.merchantMappings.lookup("SPARKLE JEWELLERS")?.subcategoryId)
+            assertEquals(link, replacement.reconciliation.get(link)?.id)
+            assertFalse(backend.sharedDump().contains("SPARKLE"))
+
+            tick()
+            replacement.transactions.reveal(id)
+            replacement.sync()
+            b.sync()
+            assertEquals(grocery, b.merchantMappings.lookup("SPARKLE JEWELLERS")?.subcategoryId)
+            assertEquals(LinkStatus.AUTO_APPLIED, b.reconciliation.get(link)?.status)
+            for (collection in listOf("merchant_mappings", "reconciliation_links")) {
+                assertTrue(backend.private(a.uid, collection).isEmpty())
+            }
+        } finally {
+            replacement.close()
+        }
     }
 
     @Test
@@ -442,12 +582,41 @@ class SyncEngineTest {
         a.transactions.markSecret(id, a.uid)
         a.engine.notifyLocalChange()
         eventually { b.transactions.getRaw(id) == null && b.merchantMappings.getRaw(sparkleLesson) == null }
+
+        // The owner files it elsewhere, and a statement gives it another name.
+        tick()
+        fun kept() = backend.private(a.uid, "merchant_mappings")
+        a.merchantMappings.learn("SPARKLE JEWELLERS", restaurant, MappingSource.MANUAL)
+        a.merchantMappings.learn("SPARKLE JEWELLERS TORONTO", restaurant, MappingSource.AI)
+        a.engine.notifyLocalChange()
+        eventually { kept()[sparkleLesson]?.let { SyncDocs.string(it, "subcategoryId") } == restaurant }
+        a.transactions.update(id) { it.copy(normalizedMerchant = "SPARKLE JEWELLERS TORONTO") }
+        a.engine.notifyLocalChange()
+        eventually { kept().containsKey(MerchantMapping.idFor("SPARKLE JEWELLERS TORONTO")) }
         assertFalse(backend.sharedDump().contains("SPARKLE"))
 
         tick()
         a.transactions.reveal(id)
         a.engine.notifyLocalChange()
-        eventually { b.transactions.get(id) != null && b.merchantMappings.lookup("SPARKLE JEWELLERS")?.subcategoryId == grocery }
+        eventually { b.transactions.get(id) != null && b.merchantMappings.lookup("SPARKLE JEWELLERS")?.subcategoryId == restaurant }
+    }
+
+    @Test
+    fun `running engines take back what the partner's phone says about a hidden gift's shop`() = runBlocking {
+        val id = giftOnA()
+        a.transactions.markSecret(id, a.uid) // never shared, so there is no stub to stop the partner's phone
+        a.engine.start()
+        b.engine.start()
+        eventually { backend.private(a.uid, "merchant_mappings").containsKey(sparkleLesson) }
+        delay(200) // for the last push of the start: from here on only what A receives can make it push
+        assertTrue(backend.shared("merchant_mappings").isEmpty())
+
+        tick()
+        b.merchantMappings.learn("SPARKLE JEWELLERS", grocery, MappingSource.AI) // for a row still being reviewed
+        b.engine.notifyLocalChange()
+        eventually {
+            backend.shared("merchant_mappings")[sparkleLesson]?.keys == stubKeys && b.merchantMappings.getRaw(sparkleLesson) == null
+        }
     }
 
     @Test
