@@ -25,7 +25,8 @@ import org.robolectric.shadows.ShadowChoreographer
 /**
  * Opens the real app and uses it the way a person does: taps what carries a text and waits for what
  * should show. Screens, transitions and effects run on the main thread with frames that come as
- * time passes, as on a phone, so this is for what no view model test sees: which screen follows.
+ * time passes, as on a phone, so this is for what no view model test sees: which screen follows
+ * and what it says.
  *
  * The test needs `@Config(application = BigSpenderApp::class)`, with a window tall enough for what it
  * taps (lists only hold the rows in view), and must [close] the app: an activity left open answers
@@ -50,6 +51,9 @@ class AppDriver {
     /** What the top bar says, which names the screen. */
     val title: String?
         get() = nodes().filter { it.texts.isNotEmpty() && !it.boundsInWindow.isEmpty }.minByOrNull { it.boundsInWindow.top }?.texts?.first()
+
+    /** Whether something on screen says [text], or starts with it. */
+    fun shows(text: String): Boolean = nodes().any { node -> node.texts.any { it.startsWith(text) } }
 
     /** Taps the button, card or row that carries [text]. */
     fun tap(text: String) = tap("\"$text\"", isTab = false) { text in it.texts }

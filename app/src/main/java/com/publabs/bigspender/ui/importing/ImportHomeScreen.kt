@@ -137,7 +137,7 @@ class ImportHomeViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun retry(batch: ImportBatch) {
-        coordinator.retry(batch.id, "Retrying ${batch.sourceLabel}")
+        coordinator.retry(batch.id, batch.sourceType == SourceType.CSV, "Retrying ${batch.sourceLabel}")
     }
 
     fun discard(batchId: String) {
@@ -445,15 +445,18 @@ private fun elapsedSeconds(startedAt: Long): Long {
 
 private fun elapsedText(seconds: Long): String = if (seconds < 60) "${seconds}s" else "${seconds / 60}m ${seconds % 60}s"
 
-/** [csv]: the files are read in code at once; what takes time is suggesting categories for the rows. */
+/**
+ * [csv]: the files are read in code at once; what takes time is suggesting categories for the rows.
+ * Null until it is known what the files are, which takes a while for one that has to be downloaded first.
+ */
 @Composable
-private fun RunningText(startedAt: Long, progress: ImportProgress? = null, csv: Boolean = false) {
+private fun RunningText(startedAt: Long, progress: ImportProgress?, csv: Boolean?) {
     val seconds = elapsedSeconds(startedAt)
     val files = progress?.takeIf { it.done < it.total }?.text
     val stage = when {
         files != null -> files
-        csv && seconds < 3 -> "Reading the rows"
-        csv -> "Suggesting categories for the rows"
+        csv == null -> "Saving a copy of the files"
+        csv -> if (seconds < 3) "Reading the rows" else "Suggesting categories for the rows"
         seconds < 3 -> "Saving a copy of the files"
         seconds < 45 -> "Claude is reading the transactions"
         else -> "Still working: long statements take a little longer"
@@ -468,7 +471,7 @@ private fun RunningText(startedAt: Long, progress: ImportProgress? = null, csv: 
         LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp))
     }
     Text(
-        (if (csv) "A year of rows can take a minute or two. " else "This usually takes 10 to 60 seconds. ") +
+        (if (csv == true) "A year of rows can take a minute or two. " else "This usually takes 10 to 60 seconds. ") +
             "You can leave this screen; the import carries on and waits here for review.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -482,7 +485,7 @@ private fun JobCard(job: ImportJob, onDismiss: () -> Unit) {
             Text(job.label.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(4.dp))
             when (val s = job.state) {
-                ImportJobState.Running -> RunningText(job.startedAt, job.progress, csv = job.label.contains("CSV"))
+                ImportJobState.Running -> RunningText(job.startedAt, job.progress, job.csv)
                 is ImportJobState.Failed -> {
                     Text(s.message, color = MaterialTheme.colorScheme.error)
                     TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text("Dismiss") }

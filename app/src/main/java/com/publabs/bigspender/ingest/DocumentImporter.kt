@@ -51,6 +51,7 @@ class DocumentImporter(
      * Imports images, a PDF or CSV exports from content URIs (picker results or [SharedContent]).
      * @param mimeTypes optional MIME type per URI, used when neither the content nor the provider says.
      * @param defaultAccountId account to use when a screenshot or PDF does not identify one.
+     * @param onLoaded told what the files are, once they are here (some are downloaded first): true for CSV, false for what Claude reads.
      * @param onProgress for CSV: how many of the files have been read, of how many.
      * @throws IllegalArgumentException when a URI cannot be read or has an unsupported type.
      */
@@ -59,6 +60,7 @@ class DocumentImporter(
         mimeTypes: List<String?> = emptyList(),
         defaultAccountId: String? = null,
         useAiCategories: Boolean = true,
+        onLoaded: (csv: Boolean) -> Unit = {},
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
     ): ImportOutcome {
         require(uris.isNotEmpty()) { "Nothing to import" }
@@ -79,6 +81,7 @@ class DocumentImporter(
                 SourceDocument(bytes, mime, name)
             }
         }
+        onLoaded(documents.all { it.mimeType == ContentSniffer.CSV_MIME })
         return importDocuments(documents, defaultAccountId, useAiCategories, onProgress)
     }
 

@@ -34,6 +34,8 @@ data class ImportJob(
     val state: ImportJobState,
     /** The failed batch a retry is re-reading, so its card can show progress. */
     val retryOfBatchId: String? = null,
+    /** True for CSV files, which the app reads itself, false for what Claude reads. Null until the files are here: only their content tells. */
+    val csv: Boolean? = null,
     /** True once the review screen was opened for a finished job (it is opened automatically once). */
     val opened: Boolean = false,
     /** For an import of several CSV files: how many have been read, of how many. */
@@ -63,17 +65,19 @@ class ImportCoordinator(private val container: AppContainer) {
     val warnings: StateFlow<Map<String, List<String>>> = _warnings.asStateFlow()
 
     fun start(uris: List<Uri>, mimeTypes: List<String?> = emptyList(), label: String): String =
-        launchJob(label, retryOf = null) { progress -> container.documentImporter.importUris(uris, mimeTypes, onProgress = progress) }
+        launchJob(label, retryOf = null, csv = null) { loaded, progress ->
+            container.documentImporter.importUris(uris, mimeTypes, onLoaded = loaded, onProgress = progress)
+        }
 
-    fun retry(batchId: String, label: String = "Retrying"): String {
+    fun retry(batchId: String, csv: Boolean, label: String = "Retrying"): String {
         _jobs.value.firstOrNull { it.retryOfBatchId == batchId && it.state == ImportJobState.Running }?.let { return it.id }
-        return launchJob(label, retryOf = batchId) { progress -> container.documentImporter.retry(batchId, onProgress = progress) }
+        return launchJob(label, retryOf = batchId, csv) { _, progress -> container.documentImporter.retry(batchId, onProgress = progress) }
     }
 
     /** Stages a CSV batch again with the columns (and account) the user chose for file [index]. */
     fun applyColumns(batchId: String, index: Int, mapping: CsvMapping, accountId: String?, label: String): String {
         forgetBatch(batchId)
-        return launchJob(label, retryOf = batchId) { container.csvImporter.applyMapping(batchId, index, mapping, accountId) }
+        return launchJob(label, retryOf = batchId, csv = true) { _, _ -> container.csvImporter.applyMapping(batchId, index, mapping, accountId) }
     }
 
     /** Shows a failure that happened before any import could start (e.g. a share with nothing usable). */
@@ -83,7 +87,7 @@ class ImportCoordinator(private val container: AppContainer) {
 
     fun dismiss(jobId: String) = _jobs.update { jobs -> jobs.filterNot { it.id == jobId } }
 
-    fun markOpened(jobId: String) = _jobs.update { jobs -> jobs.map { if (it.id == jobId) it.copy(opened = true) else it } }
+    fun markOpened(jobId: String) = change(jobId) { it.copy(opened = true) }
 
     /** Forgets finished jobs for a batch that was committed or discarded. */
     fun forgetBatch(batchId: String) {
@@ -98,15 +102,17 @@ class ImportCoordinator(private val container: AppContainer) {
     private fun launchJob(
         label: String,
         retryOf: String?,
-        block: suspend (progress: (done: Int, total: Int) -> Unit) -> ImportOutcome,
+        csv: Boolean?,
+        block: suspend (loaded: (csv: Boolean) -> Unit, progress: (done: Int, total: Int) -> Unit) -> ImportOutcome,
     ): String {
-        val job = ImportJob(UUID.randomUUID().toString(), label, System.currentTimeMillis(), ImportJobState.Running, retryOf)
+        val job = ImportJob(UUID.randomUUID().toString(), label, System.currentTimeMillis(), ImportJobState.Running, retryOf, csv)
         _jobs.update { it + job }
         container.appScope.launch {
             try {
-                val outcome = block { done, total ->
-                    _jobs.update { jobs -> jobs.map { if (it.id == job.id) it.copy(progress = ImportProgress(done, total)) else it } }
-                }
+                val outcome = block(
+                    { isCsv -> change(job.id) { it.copy(csv = isCsv) } },
+                    { done, total -> change(job.id) { it.copy(progress = ImportProgress(done, total)) } },
+                )
                 if (outcome.succeeded) {
                     if (outcome.warnings.isNotEmpty()) _warnings.update { it + (outcome.batchId to outcome.warnings) }
                     setState(job.id, ImportJobState.Done(outcome.batchId, outcome.rowCount))
@@ -128,8 +134,10 @@ class ImportCoordinator(private val container: AppContainer) {
         return job.id
     }
 
-    private fun setState(jobId: String, state: ImportJobState) =
-        _jobs.update { jobs -> jobs.map { if (it.id == jobId) it.copy(state = state) else it } }
+    private fun setState(jobId: String, state: ImportJobState) = change(jobId) { it.copy(state = state) }
+
+    private fun change(jobId: String, change: (ImportJob) -> ImportJob) =
+        _jobs.update { jobs -> jobs.map { if (it.id == jobId) change(it) else it } }
 
     companion object {
         private val instances = PerContainer(::ImportCoordinator)
